@@ -123,9 +123,22 @@ target_link_libraries(vcmisdl2 PUBLIC
 
 if(ENABLE_VIDEO)
 	target_compile_definitions(vcmisdl2 PRIVATE ENABLE_VIDEO)
-	target_link_libraries(vcmisdl2 PRIVATE
-		${ffmpeg_LIBRARIES}
-	)
+	if(SWITCH)
+		# ffmpeg is static on Switch: it has circular references between its components
+		# and pulls extra codec dependencies (dav1d, bz2, z). Wrap the whole set in
+		# --start-group so the linker resolves them.
+		set(switchVideoDeps "")
+		foreach(_dep dav1d bz2 z)
+			find_library(SWITCH_VIDEO_DEP_${_dep} NAMES ${_dep} REQUIRED)
+			list(APPEND switchVideoDeps "${SWITCH_VIDEO_DEP_${_dep}}")
+		endforeach()
+		target_link_libraries(vcmisdl2 PRIVATE
+			-Wl,--start-group ${ffmpeg_LIBRARIES} ${switchVideoDeps} -Wl,--end-group)
+	else()
+		target_link_libraries(vcmisdl2 PRIVATE
+			${ffmpeg_LIBRARIES}
+		)
+	endif()
 endif()
 
 # this directory is the include root of the project, so its headers are included
