@@ -469,12 +469,8 @@ if(ENABLE_SDL3)
 endif()
 
 if(SWITCH)
-	# VCMI's FindSDL2* modules only attach the bare libSDL2*.a archives. On Switch
-	# everything is static, so the full transitive dependency closure (GL/EGL backend,
-	# image/audio/font codecs) must be linked too. We resolve each to its full path via
-	# find_library - passing them as -l flags lets CMake's link de-duplication drop the
-	# codec archives that only a single SDL2 add-on references (jpeg/webp/ogg/...).
-	# --start-group resolves the circular references (e.g. harfbuzz <-> freetype).
+	# fully static build: SDL2's transitive backend/codec closure must be linked explicitly;
+	# --start-group resolves circular references (e.g. harfbuzz <-> freetype)
 	set(switchStaticDeps "")
 	foreach(_dep jpeg webp png16 z vorbisidec modplug mpg123 opusfile ogg opus freetype harfbuzz bz2 EGL glapi drm_nouveau)
 		find_library(SWITCH_DEP_${_dep} NAMES ${_dep} REQUIRED)
