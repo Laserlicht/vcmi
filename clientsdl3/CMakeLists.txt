@@ -121,15 +121,17 @@ if(ENABLE_VIDEO)
 	target_compile_definitions(vcmisdl3 PRIVATE ENABLE_VIDEO)
 	if(SWITCH)
 		# ffmpeg is static on Switch: it has circular references between its components
-		# and pulls extra codec dependencies (dav1d, bz2, z). Wrap the whole set in
-		# --start-group so the linker resolves them.
+		# and pulls extra codec dependencies (dav1d, bz2, z). Put the whole set in
+		# a rescanned link group so the linker resolves them.
 		set(switchVideoDeps "")
 		foreach(_dep dav1d bz2 z)
 			find_library(SWITCH_VIDEO_DEP_${_dep} NAMES ${_dep} REQUIRED)
 			list(APPEND switchVideoDeps "${SWITCH_VIDEO_DEP_${_dep}}")
 		endforeach()
+		list(JOIN ffmpeg_LIBRARIES "," switchFfmpegArg)
+		list(JOIN switchVideoDeps "," switchVideoDepsArg)
 		target_link_libraries(vcmisdl3 PRIVATE
-			-Wl,--start-group ${ffmpeg_LIBRARIES} ${switchVideoDeps} -Wl,--end-group)
+			"$<LINK_GROUP:RESCAN,${switchFfmpegArg},${switchVideoDepsArg}>")
 	else()
 		target_link_libraries(vcmisdl3 PRIVATE
 			${ffmpeg_LIBRARIES}

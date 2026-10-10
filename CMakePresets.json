@@ -51,6 +51,7 @@
                 "ENABLE_TEST": "OFF",
                 "ENABLE_LOBBY": "OFF",
                 "ENABLE_VIDEO": "ON",
+                "ENABLE_SDL3": "ON",
                 "ENABLE_MMAI": "OFF",
                 "ENABLE_INNOEXTRACT": "OFF",
                 "ENABLE_TRANSLATIONS": "OFF"

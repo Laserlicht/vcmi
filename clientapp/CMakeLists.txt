@@ -43,7 +43,15 @@ if(SWITCH)
 	# --gc-sections (devkitPro default) silently drops indirectly-referenced code from lazily
 	# processed archives (e.g. ffmpeg video player, SDL2_mixer codecs) - force all client code
 	# into the binary. --gc-sections itself must stay: portlibs' libEGL.a is not fully linkable.
-	target_link_libraries(vcmiclient PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,vcmiclientcommon>")
+	# The client and its media backend depend on each other, which the WHOLE_ARCHIVE link
+	# feature rejects, so both archives are forced in with linker flags instead.
+	target_link_libraries(vcmiclient PRIVATE vcmiclientcommon)
+	target_link_options(vcmiclient PRIVATE
+		LINKER:--whole-archive
+		$<TARGET_FILE:vcmiclientcommon>
+		$<TARGET_FILE:${VCMI_MEDIA_BACKEND}>
+		LINKER:--no-whole-archive
+	)
 else()
 	target_link_libraries(vcmiclient PRIVATE vcmiclientcommon)
 endif()

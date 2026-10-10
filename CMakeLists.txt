@@ -33,11 +33,11 @@ if(SWITCH)
 	# partially unlinkable) GPU-driver code is still discarded.
 	add_compile_options(-fno-function-sections -fno-data-sections)
 
-	# CMake does not predefine the WHOLE_ARCHIVE link feature for this platform
-	set(CMAKE_C_LINK_LIBRARY_USING_WHOLE_ARCHIVE "-Wl,--whole-archive" "<LINK_ITEM>" "-Wl,--no-whole-archive")
-	set(CMAKE_C_LINK_LIBRARY_USING_WHOLE_ARCHIVE_SUPPORTED TRUE)
-	set(CMAKE_CXX_LINK_LIBRARY_USING_WHOLE_ARCHIVE "-Wl,--whole-archive" "<LINK_ITEM>" "-Wl,--no-whole-archive")
-	set(CMAKE_CXX_LINK_LIBRARY_USING_WHOLE_ARCHIVE_SUPPORTED TRUE)
+	# CMake does not predefine the RESCAN link group feature for this platform
+	set(CMAKE_C_LINK_GROUP_USING_RESCAN "LINKER:--start-group" "LINKER:--end-group")
+	set(CMAKE_C_LINK_GROUP_USING_RESCAN_SUPPORTED TRUE)
+	set(CMAKE_CXX_LINK_GROUP_USING_RESCAN "LINKER:--start-group" "LINKER:--end-group")
+	set(CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED TRUE)
 endif()
 
 # Use Visual Studio's latest debugger information format settings.

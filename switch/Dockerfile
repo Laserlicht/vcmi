@@ -34,6 +34,7 @@ COPY switch/deps /src/switch/deps
 RUN bash /src/switch/deps/build-boost.sh && \
     bash /src/switch/deps/build-iconv.sh && \
     bash /src/switch/deps/build-small-deps.sh
+RUN bash /src/switch/deps/build-sdl3.sh
 
 # ---- build: full VCMI source, cross-compiled client ----
 FROM switch-deps AS build

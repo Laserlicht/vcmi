@@ -470,14 +470,22 @@ endif()
 
 if(SWITCH)
 	# fully static build: SDL2's transitive backend/codec closure must be linked explicitly;
-	# --start-group resolves circular references (e.g. harfbuzz <-> freetype)
+	# a rescanned link group resolves circular references (e.g. harfbuzz <-> freetype)
 	set(switchStaticDeps "")
 	foreach(_dep jpeg webp png16 z vorbisidec modplug mpg123 opusfile ogg opus freetype harfbuzz bz2 EGL glapi drm_nouveau)
 		find_library(SWITCH_DEP_${_dep} NAMES ${_dep} REQUIRED)
 		list(APPEND switchStaticDeps "${SWITCH_DEP_${_dep}}")
 	endforeach()
+	if(ENABLE_SDL3)
+		# the add-ons reference SDL3 (e.g. SDL_crc32) and the video driver renders through GLES2
+		foreach(_dep SDL3_image SDL3_mixer SDL3_ttf SDL3 GLESv2)
+			find_library(SWITCH_DEP_${_dep} NAMES ${_dep} REQUIRED)
+			list(APPEND switchStaticDeps "${SWITCH_DEP_${_dep}}")
+		endforeach()
+	endif()
+	list(JOIN switchStaticDeps "," switchStaticDepsArg)
 	target_link_libraries(vcmiclientcommon PUBLIC
-		-Wl,--start-group ${switchStaticDeps} -Wl,--end-group)
+		"$<LINK_GROUP:RESCAN,${switchStaticDepsArg}>")
 endif()
 
 if(ENABLE_VIDEO)

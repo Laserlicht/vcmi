@@ -598,6 +598,11 @@ SDL_Window * ScreenHandler::createWindow()
 	// created, and its Android backend answers that by showing the system bars again
 	return createWindowImpl(Point(), SDL_WINDOW_RESIZABLE | SDL_WINDOW_FULLSCREEN, false);
 #endif
+
+#ifdef VCMI_SWITCH
+	// always fullscreen at native resolution (720p handheld / 1080p docked)
+	return createWindowImpl(getPreferredWindowResolution(), 0, false);
+#endif
 }
 
 bool ScreenHandler::onScreenResize(bool keepWindowResolution)
