@@ -116,7 +116,7 @@ Stack BattleReader::readStack(const battle::Unit * u) const
 	s.undead = has(BonusType::UNDEAD);
 	s.fireImmune = u->hasBonusOfType(BonusType::SPELL_SCHOOL_IMMUNITY, BonusSubtypeID(SpellSchool(SpellSchool::FIRE)));
 	s.clone = u->isClone();
-	s.summoned = u->unitSlot() == SlotID::SUMMONED_SLOT_PLACEHOLDER;
+	s.summoned = u->isTemporary();
 
 	if(u->isCatapult())
 		s.machine = Machine::CATAPULT;
