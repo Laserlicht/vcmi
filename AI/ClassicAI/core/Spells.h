@@ -11,6 +11,8 @@
 
 #include "BattleDecider.h"
 
+#include <functional>
+
 namespace classicai
 {
 
@@ -51,14 +53,24 @@ enum class SpellType
 	FORGETFULNESS,
 	DISRUPTING_RAY,
 	RESURRECTION,
+	SACRIFICE,
 	SUMMON,
-	EARTHQUAKE
+	EARTHQUAKE,
+	HYPNOTIZE,
+	TELEPORT,
+	// creature effects, only priced for removal
+	POISON,
+	AGING,
+	DISEASE,
+	BERSERK_EFFECT ///< Berserk is never cast, its removal is valued
 };
 
 struct SpellData
 {
 	int id = -1; ///< identifier of the spell in the game, lowest wins ties
 	int casterSide = ATTACKER;
+	int casterStack = -1; ///< casting creature, -1 for the hero
+	bool temporary = false; ///< revived creatures vanish after the battle
 	SpellType type = SpellType::NONE;
 	int level = 1;
 	int cost = 0;
@@ -100,6 +112,10 @@ public:
 	virtual int morale(int stack) const = 0;
 	virtual int luck(int stack) const = 0;
 	virtual bool immuneToMorale(int stack) const = 0;
+	/// Spells active on the stack, with their remaining turns as duration
+	virtual std::vector<SpellData> activeEffects(int stack) const = 0;
+	/// Hexes the stack may be teleported to
+	virtual std::vector<Hex> teleportHexes(const SpellData & spell, int stack) const = 0;
 };
 
 struct SpellChoice
@@ -107,6 +123,7 @@ struct SpellChoice
 	int spell = -1; ///< SpellData::id
 	int target = -1; ///< stack index
 	Hex hex = NO_HEX;
+	int secondTarget = -1; ///< donor of a sacrifice
 	int score = 0;
 	bool castNow = false;
 };
@@ -121,7 +138,18 @@ public:
 
 	/// Best spell of the caster, spell < 0 if none has a positive value.
 	/// `partingShot` restricts the choice to damage spells before a retreat.
-	SpellChoice select(const HeroCaster & caster, const HeroCaster & enemy, int activeStack, bool partingShot);
+	/// `retreats` is asked after the view of the battle has been prepared
+	SpellChoice select(const HeroCaster & caster, const HeroCaster & enemy, int activeStack, const std::function<bool()> & retreats);
+
+	/// Prepares the view of the battle for a creature spell
+	void prepareView(const HeroCaster & enemy, int side, int activeStack);
+	const Context & view() const { return ctx; }
+	/// Value of a single-target enchantment on the stack
+	int valueOn(const SpellData & spell, int stack) { return enchantmentValue(spell, stack); }
+	/// Value of a mass enchantment
+	int massValue(const SpellData & spell);
+	/// Value of a damage spell aimed at the hex
+	int damageValueAt(const SpellData & spell, Hex hex);
 
 private:
 	struct AttackList
@@ -141,17 +169,32 @@ private:
 	const HeroCaster * enemyCaster = nullptr;
 	int active = -1;
 	int side = ATTACKER;
+	bool pricing = false; ///< pricing the removal of an effect on a scratch copy
 	bool victoryNear = false;
 	std::vector<AttackList> melee;
 	std::vector<AttackList> ranged;
 	std::vector<bool> canAttack;
+	/// The same lists as the enemy caster sees them, used to price his spells
+	std::vector<AttackList> enemyMelee;
+	std::vector<AttackList> enemyRanged;
+	std::vector<bool> enemyCanAttack;
 	std::vector<int> order;
 
 	const Stack & stack(int index) const { return model.field.stacks.at(index); }
 	const TargetInfo & targetOf(int index) const { return model.field.targets.at(index); }
 
-	void prepare(const HeroCaster & caster, int activeStack, bool partingShot);
+	void prepare(int ownSide, int activeStack, bool partingShot);
+	double workOn(const SpellData & spell, int t) const { return pricing ? 1.0 : rules.work(spell, t); }
+	int cancelValue(int t, bool harmfulOnly);
+	int turncoat(int e, int x) const;
+	int hypnotizeValue(const SpellData & spell, int t);
+	static void removeEffect(Stack & s, const SpellData & effect);
+	SpellChoice teleport(const SpellData & spell);
+	SpellChoice sacrifice(const SpellData & spell);
+	bool nobodyElseActs() const;
+	long long areaLosses(const SpellData & spell, Hex centre) const;
 	void strikeLists();
+	void swapViews();
 
 	bool targetNow(int t) const;
 	double covered(int turns, bool moved) const;
@@ -178,6 +221,7 @@ private:
 	SpellChoice enchantment(const SpellData & spell);
 	SpellChoice area(const SpellData & spell);
 	SpellChoice chain(const SpellData & spell);
+	int chainFrom(const SpellData & spell, int start) const;
 	SpellChoice revive(const SpellData & spell);
 	SpellChoice summon(const SpellData & spell);
 	SpellChoice earthquake(const SpellData & spell);

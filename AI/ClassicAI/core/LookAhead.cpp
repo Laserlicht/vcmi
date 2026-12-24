@@ -16,17 +16,11 @@ namespace classicai
 
 namespace
 {
-constexpr int ARTIFACT_LIMIT = 1000;
-constexpr int EXPERIENCE_LIMIT = 2000;
-constexpr int HERO_PRICE = 2500;
 constexpr double NOT_ACTED_WEIGHT = 1.2;
 constexpr double DEFENDER_BONUS = 1.1;
 constexpr double ENEMY_BONUS = 1.1;
-constexpr double BASE_THRESHOLD = 0.16;
-constexpr double PER_DIFFICULTY = 0.015;
 constexpr long long EXPERIENCE_DIVISOR = 200000;
 constexpr double EXPERIENCE_CAP = 0.03;
-constexpr double ATTACKER_DEDUCTION = 0.06;
 }
 
 void BattleDecider::forecastMelee(const Context & ctx, int attacker, const Decision & decision)
@@ -188,14 +182,14 @@ bool BattleDecider::shouldRetreat(int side, const RetreatInfo & info)
 	{
 		if(difficulty == Difficulty::EASY)
 			return false;
-		if(difficulty == Difficulty::NORMAL && random.range(1, 100) <= 50)
+		if(difficulty == Difficulty::NORMAL && random.range(1, 100) <= model.field.tuning.normalRetreatSkipChance)
 			return false;
 	}
 	if(info.shackles || info.mustNotLose || info.townsWithTavern == 0 || info.onlyTownBesieged || info.defendsTownWithoutTunnel)
 		return false;
 	if(siegeHopeless(side))
 		return true;
-	if(info.artifactValue < ARTIFACT_LIMIT && info.experience < EXPERIENCE_LIMIT)
+	if(info.artifactValue < model.field.tuning.retreatArtifactLimit && info.experience < model.field.tuning.retreatExperienceLimit)
 		return false;
 
 	lookAhead(side, true);
@@ -205,7 +199,7 @@ bool BattleDecider::shouldRetreat(int side, const RetreatInfo & info)
 	});
 	if(wipedOut)
 		return true;
-	if(info.gold < info.ransom + HERO_PRICE)
+	if(info.gold < info.ransom + model.field.tuning.heroPrice)
 		return false;
 
 	std::array<long long, 2> force = {0, 0};
@@ -223,18 +217,19 @@ bool BattleDecider::shouldRetreat(int side, const RetreatInfo & info)
 	force[1 - side] = static_cast<long long>(static_cast<double>(force[1 - side]) * ENEMY_BONUS);
 
 	const long long artifacts = info.artifactValue;
-	double threshold = BASE_THRESHOLD;
+	const Tuning & tuning = model.field.tuning;
+	double threshold = tuning.retreatThreshold;
 	if(artifacts > 10000)
 		threshold += 0.06;
 	else if(artifacts > 5000)
 		threshold += 0.05;
 	else if(artifacts > 0)
 		threshold += 0.04;
-	threshold -= PER_DIFFICULTY * (4 - static_cast<int>(difficulty));
+	threshold -= tuning.retreatPerDifficulty * (4 - static_cast<int>(difficulty));
 	threshold += std::min(EXPERIENCE_CAP, static_cast<double>(info.experience / EXPERIENCE_DIVISOR));
 	if(side == ATTACKER)
-		threshold -= ATTACKER_DEDUCTION;
-	threshold = std::min(threshold, BASE_THRESHOLD);
+		threshold -= tuning.retreatAttackerDeduction;
+	threshold = std::min(threshold, tuning.retreatThreshold);
 
 	const long long total = force[0] + force[1];
 	return total > 0 && static_cast<double>(force[side]) / static_cast<double>(total) < threshold;

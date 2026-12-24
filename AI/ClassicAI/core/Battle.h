@@ -36,6 +36,27 @@ enum class Machine
 	ARROW_TOWER
 };
 
+/// Parameters of the specification that may be changed by configuration
+struct Tuning
+{
+	int meleeRandomLow = 75;
+	int meleeRandomHigh = 100;
+	int spellRandomLow = 75;
+	int spellRandomHigh = 100;
+	int plentyOfCasts = 7;
+	int normalRetreatSkipChance = 50;
+	int retreatArtifactLimit = 1000;
+	int retreatExperienceLimit = 2000;
+	int heroPrice = 2500;
+	double retreatThreshold = 0.16;
+	double retreatPerDifficulty = 0.015;
+	double retreatAttackerDeduction = 0.06;
+	int genieSkipChance = 30;
+	int incapacitatedDivisor = 10;
+	int turnLimit = 5;
+	int wallPreference = 3;
+};
+
 struct Stack
 {
 	int id = -1; ///< identifier of the unit in the game
@@ -74,6 +95,7 @@ struct Stack
 	int fightValue = 0;
 	int aiValue = 0;
 	int tier = 1;
+	int slayerLevel = -1; ///< Slayer mastery needed to affect this creature, -1 if Slayer never does
 	int tableAttack = 0;
 	int tableDefense = 0;
 	int minDamage = 0;
@@ -147,6 +169,7 @@ struct Battlefield
 	std::vector<Stack> stacks;
 	std::vector<TargetInfo> targets; ///< same indices as stacks
 
+	Tuning tuning;
 	Siege siege;
 	std::vector<std::pair<Hex, int>> fireWalls; ///< hex and damage for the active stack
 	std::bitset<FIELD_SIZE> moat; ///< hexes of the active moat

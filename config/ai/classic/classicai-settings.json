@@ -1,0 +1,99 @@
+// Parameters of ClassicAI per difficulty level. Defaults follow the computer opponent specification,
+// game facts are always taken from VCMI. Mods may override single values.
+{
+	"pawn" :
+	{
+		"meleeRandomLow" : 75,
+		"meleeRandomHigh" : 100,
+		"spellRandomLow" : 75,
+		"spellRandomHigh" : 100,
+		"plentyOfCasts" : 7,
+		"normalRetreatSkipChance" : 50,
+		"retreatArtifactLimit" : 1000,
+		"retreatExperienceLimit" : 2000,
+		"heroPrice" : 2500,
+		"retreatThreshold" : 0.16,
+		"retreatPerDifficulty" : 0.015,
+		"retreatAttackerDeduction" : 0.06,
+		"genieSkipChance" : 30,
+		"incapacitatedDivisor" : 10,
+		"turnLimit" : 5,
+		"wallPreference" : 3
+	},
+	"knight" :
+	{
+		"meleeRandomLow" : 75,
+		"meleeRandomHigh" : 100,
+		"spellRandomLow" : 75,
+		"spellRandomHigh" : 100,
+		"plentyOfCasts" : 7,
+		"normalRetreatSkipChance" : 50,
+		"retreatArtifactLimit" : 1000,
+		"retreatExperienceLimit" : 2000,
+		"heroPrice" : 2500,
+		"retreatThreshold" : 0.16,
+		"retreatPerDifficulty" : 0.015,
+		"retreatAttackerDeduction" : 0.06,
+		"genieSkipChance" : 30,
+		"incapacitatedDivisor" : 10,
+		"turnLimit" : 5,
+		"wallPreference" : 3
+	},
+	"rook" :
+	{
+		"meleeRandomLow" : 75,
+		"meleeRandomHigh" : 100,
+		"spellRandomLow" : 75,
+		"spellRandomHigh" : 100,
+		"plentyOfCasts" : 7,
+		"normalRetreatSkipChance" : 50,
+		"retreatArtifactLimit" : 1000,
+		"retreatExperienceLimit" : 2000,
+		"heroPrice" : 2500,
+		"retreatThreshold" : 0.16,
+		"retreatPerDifficulty" : 0.015,
+		"retreatAttackerDeduction" : 0.06,
+		"genieSkipChance" : 30,
+		"incapacitatedDivisor" : 10,
+		"turnLimit" : 5,
+		"wallPreference" : 3
+	},
+	"queen" :
+	{
+		"meleeRandomLow" : 75,
+		"meleeRandomHigh" : 100,
+		"spellRandomLow" : 75,
+		"spellRandomHigh" : 100,
+		"plentyOfCasts" : 7,
+		"normalRetreatSkipChance" : 50,
+		"retreatArtifactLimit" : 1000,
+		"retreatExperienceLimit" : 2000,
+		"heroPrice" : 2500,
+		"retreatThreshold" : 0.16,
+		"retreatPerDifficulty" : 0.015,
+		"retreatAttackerDeduction" : 0.06,
+		"genieSkipChance" : 30,
+		"incapacitatedDivisor" : 10,
+		"turnLimit" : 5,
+		"wallPreference" : 3
+	},
+	"king" :
+	{
+		"meleeRandomLow" : 75,
+		"meleeRandomHigh" : 100,
+		"spellRandomLow" : 75,
+		"spellRandomHigh" : 100,
+		"plentyOfCasts" : 7,
+		"normalRetreatSkipChance" : 50,
+		"retreatArtifactLimit" : 1000,
+		"retreatExperienceLimit" : 2000,
+		"heroPrice" : 2500,
+		"retreatThreshold" : 0.16,
+		"retreatPerDifficulty" : 0.015,
+		"retreatAttackerDeduction" : 0.06,
+		"genieSkipChance" : 30,
+		"incapacitatedDivisor" : 10,
+		"turnLimit" : 5,
+		"wallPreference" : 3
+	}
+}

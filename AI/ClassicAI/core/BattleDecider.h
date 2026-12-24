@@ -28,7 +28,8 @@ struct Decision
 		ATTACK,
 		SHOOT,
 		SHOOT_WALL,
-		HEAL
+		HEAL,
+		CAST ///< creature spell
 	};
 
 	Kind kind = Kind::NONE;
@@ -38,6 +39,7 @@ struct Decision
 	int score = 0;
 	int cost = 0; ///< path cost of the position to attack from
 	int reach = -1; ///< path cost at which the target was reached
+	int spell = -1; ///< identifier of a creature spell
 };
 
 /// Facts about the hero of the acting side that decide about a retreat
@@ -58,6 +60,15 @@ struct RetreatInfo
 /// Value of standing on a hex for the active stack, normally 0 or negative
 using ThreatMap = std::array<int, FIELD_SIZE>;
 
+/// Spells cast by creatures instead of an ordinary action
+class ICreatureSpells
+{
+public:
+	virtual ~ICreatureSpells() = default;
+	/// Cast that beats the value of the best ordinary action
+	virtual std::optional<Decision> choose(int mover, int valueToBeat) = 0;
+};
+
 /// Decisions of the battle AI for one active stack (chapters "shooters and melee")
 class BattleDecider
 {
@@ -66,6 +77,13 @@ public:
 
 	/// Decision for an active stack: machine routines, shooter or melee
 	Decision decide(int mover);
+
+	void useCreatureSpells(ICreatureSpells * spells) { creatureSpells = spells; }
+
+	/// Score of a melee turn with the current board
+	Decision meleeTurn(int mover);
+	/// Score of a melee turn if the mover could be teleported to the given hexes first
+	Decision teleportTrial(int mover, const std::vector<Hex> & destinations);
 
 	Decision shooter(int mover, const Context & ctx);
 	Decision melee(int mover, const Context & ctx);
@@ -91,6 +109,11 @@ private:
 	CombatModel & model;
 	IRandom & random;
 	std::optional<int> realSide; ///< acting side of the real turn while looking ahead
+	std::optional<std::vector<Hex>> teleport; ///< destinations of a teleport trial
+	ICreatureSpells * creatureSpells = nullptr;
+
+	CombatPath teleportPaths(int mover) const;
+	std::optional<Decision> creatureSpell(int mover, const Context & ctx, int valueToBeat);
 
 	int playOwn(const std::vector<int> & order, int first, int side);
 	void forecastMelee(const Context & ctx, int attacker, const Decision & decision);
@@ -127,7 +150,7 @@ private:
 
 	std::optional<Decision> guardShooter(int mover, int side, const Context & ctx, const CombatPath & path);
 	std::optional<Decision> runFromDanger(int mover, int side, const CombatPath & path, const ThreatMap & threat);
-	Decision fallback(int mover, int score) const;
+	Decision fallback(int mover, const Context & ctx, int score);
 };
 
 }

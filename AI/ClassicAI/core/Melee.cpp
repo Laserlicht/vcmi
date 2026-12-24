@@ -18,8 +18,6 @@ namespace classicai
 namespace
 {
 constexpr int UNREACHABLE_TURN = 100;
-constexpr int RANDOM_LOW = 75;
-constexpr int RANDOM_HIGH = 100;
 
 std::vector<Hex> bodyHexes(const Stack & s, Hex base)
 {
@@ -509,14 +507,68 @@ std::optional<Decision> BattleDecider::runFromDanger(int mover, int side, const 
 	return advance(mover, best, &threat, false);
 }
 
-Decision BattleDecider::fallback(int mover, int score) const
+std::optional<Decision> BattleDecider::creatureSpell(int mover, const Context & ctx, int valueToBeat)
 {
+	if(!creatureSpells || ctx.forecast || model.field.tactics || teleport)
+		return std::nullopt;
+	return creatureSpells->choose(mover, valueToBeat);
+}
+
+Decision BattleDecider::fallback(int mover, const Context & ctx, int score)
+{
+	if(const auto cast = creatureSpell(mover, ctx, score))
+		return *cast;
+
 	const Stack & s = stack(mover);
 	Decision result;
-	result.score = score;
 	const bool defends = model.field.waitingPhase
 		|| (model.field.computer.at(s.controller()) && model.field.difficulty < Difficulty::HARD);
 	result.kind = defends ? Decision::Kind::DEFEND : Decision::Kind::WAIT;
+	return result;
+}
+
+CombatPath BattleDecider::teleportPaths(int mover) const
+{
+	const Stack & s = stack(mover);
+	CombatPath path;
+	for(const Hex h : *teleport)
+	{
+		if(!playable(h) || h == s.position)
+			continue;
+		path.visited.set(h);
+		path.numbered.set(h);
+		path.cost[h] = 1;
+	}
+	for(const auto & e : model.field.stacks)
+	{
+		if(e.side == s.controller() || !e.alive() || e.position == NO_HEX)
+			continue;
+		for(const Hex h : *teleport)
+		{
+			for(const int direction : contactRing(s.wide))
+			{
+				const Hex contact = contactHex(h, s.wide, s.side, direction);
+				if(contact != NO_HEX && h != s.position && e.occupies(contact))
+				{
+					path.numbered.set(e.position);
+					path.cost[e.position] = 1;
+				}
+			}
+		}
+	}
+	return path;
+}
+
+Decision BattleDecider::meleeTurn(int mover)
+{
+	return melee(mover, model.context(stack(mover).controller()));
+}
+
+Decision BattleDecider::teleportTrial(int mover, const std::vector<Hex> & destinations)
+{
+	teleport = destinations;
+	const Decision result = meleeTurn(mover);
+	teleport.reset();
 	return result;
 }
 
@@ -529,7 +581,8 @@ Decision BattleDecider::melee(int mover, const Context & ctx)
 	model.assignTargets(side, mover, true, ctx);
 	std::vector<int> dangerous;
 	const ThreatMap threat = threatMap(mover, ctx, dangerous);
-	const CombatPath path = model.searchPaths(mover, placing ? 1000 : s.speed, s.incapacitated ? 0 : (placing ? 1000 : 127));
+	const CombatPath path = teleport ? teleportPaths(mover)
+		: model.searchPaths(mover, placing ? 1000 : s.speed, s.incapacitated ? 0 : (placing ? 1000 : 127));
 	const bool held = holdCastle(side, ctx);
 
 	struct Candidate
@@ -588,7 +641,7 @@ Decision BattleDecider::melee(int mover, const Context & ctx)
 		if(raw < 0 && hex->score < threat.at(hex->hex) && !easyComputer(side))
 			continue;
 
-		const int factor = random.range(RANDOM_LOW, RANDOM_HIGH);
+		const int factor = random.range(model.field.tuning.meleeRandomLow, model.field.tuning.meleeRandomHigh);
 		Candidate candidate;
 		candidate.enemy = i;
 		candidate.hex = *hex;
@@ -621,10 +674,27 @@ Decision BattleDecider::melee(int mover, const Context & ctx)
 
 	int score = winner ? std::max(winner->share, winner->hexShare) : 0;
 
+	if(teleport)
+	{
+		Decision result;
+		result.score = score;
+		result.kind = Decision::Kind::DEFEND;
+		if(winner && score >= 0)
+		{
+			result.kind = Decision::Kind::ATTACK;
+			result.target = winner->enemy;
+			result.hex = winner->hex.hex;
+		}
+		return result;
+	}
+
+	if(const auto cast = creatureSpell(mover, ctx, score))
+		return *cast;
+
 	const auto moveTo = [&](const Candidate & target, int moveScore)
 	{
 		if(s.position == target.hex.hex)
-			return fallback(mover, moveScore);
+			return fallback(mover, ctx, moveScore);
 		Decision result = advance(mover, target.hex.hex, &threat, !ctx.forecast && target.hex.turn > 1);
 		result.score = moveScore;
 		return result;
@@ -660,12 +730,12 @@ Decision BattleDecider::melee(int mover, const Context & ctx)
 			if(!ctx.forecast)
 				if(const auto run = runFromDanger(mover, side, path, threat))
 					return *run;
-			return fallback(mover, score);
+			return fallback(mover, ctx, score);
 		}
 	}
 
 	if(!winner)
-		return fallback(mover, 0);
+		return fallback(mover, ctx, 0);
 
 	score = winner->share;
 	if(winner->hex.turn > 1 || placing)

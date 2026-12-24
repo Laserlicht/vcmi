@@ -26,6 +26,9 @@
 #include "../../../lib/bonuses/BonusSelector.h"
 #include "../../../lib/callback/IGameInfoCallback.h"
 #include "../../../lib/constants/EntityIdentifiers.h"
+#include "../../../lib/constants/StringConstants.h"
+#include "../../../lib/json/JsonNode.h"
+#include "../../../lib/json/JsonUtils.h"
 #include "../../../lib/entities/building/TownFortifications.h"
 #include "../../../lib/modding/IdentifierStorage.h"
 #include "../../../lib/modding/ModScope.h"
@@ -75,6 +78,7 @@ BattleReader::BattleReader(std::shared_ptr<CPlayerBattleCallback> battle, const 
 			field.computer.at(static_cast<int>(u->unitSide())) = false;
 	}
 
+	readTuning();
 	field.targets.resize(field.stacks.size());
 	field.tactics = this->battle->battleTacticDist() > 0;
 	readObstacles();
@@ -129,6 +133,8 @@ Stack BattleReader::readStack(const battle::Unit * u) const
 	s.fightValue = creature->getFightValue();
 	s.aiValue = creature->getAIValue();
 	s.tier = creature->getLevel();
+	if(has(BonusType::KING))
+		s.slayerLevel = u->valOfBonuses(BonusType::KING);
 	s.tableAttack = creature->getBaseAttack();
 	s.tableDefense = creature->getBaseDefense();
 	s.minDamage = creature->getBaseDamageMin();
@@ -185,6 +191,36 @@ Stack BattleReader::readStack(const battle::Unit * u) const
 	s.hasActed = u->moved(0);
 	s.waited = u->waited(0);
 	return s;
+}
+
+void BattleReader::readTuning()
+{
+	static const JsonNode settings = JsonUtils::assembleFromFiles("config/ai/classic/classicai-settings.json");
+	const JsonNode & node = settings[GameConstants::DIFFICULTY_NAMES[static_cast<int>(field.difficulty)]];
+
+	const auto read = [&node](const std::string & name, auto & value)
+	{
+		if(node[name].isNumber())
+			value = static_cast<std::remove_reference_t<decltype(value)>>(node[name].Float());
+	};
+
+	Tuning & t = field.tuning;
+	read("meleeRandomLow", t.meleeRandomLow);
+	read("meleeRandomHigh", t.meleeRandomHigh);
+	read("spellRandomLow", t.spellRandomLow);
+	read("spellRandomHigh", t.spellRandomHigh);
+	read("plentyOfCasts", t.plentyOfCasts);
+	read("normalRetreatSkipChance", t.normalRetreatSkipChance);
+	read("retreatArtifactLimit", t.retreatArtifactLimit);
+	read("retreatExperienceLimit", t.retreatExperienceLimit);
+	read("heroPrice", t.heroPrice);
+	read("retreatThreshold", t.retreatThreshold);
+	read("retreatPerDifficulty", t.retreatPerDifficulty);
+	read("retreatAttackerDeduction", t.retreatAttackerDeduction);
+	read("genieSkipChance", t.genieSkipChance);
+	read("incapacitatedDivisor", t.incapacitatedDivisor);
+	read("turnLimit", t.turnLimit);
+	read("wallPreference", t.wallPreference);
 }
 
 void BattleReader::readObstacles()

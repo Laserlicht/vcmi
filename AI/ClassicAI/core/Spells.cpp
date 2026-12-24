@@ -18,14 +18,25 @@ namespace classicai
 
 namespace
 {
-constexpr int PLENTY_OF_CASTS = 7;
-constexpr int RANDOM_LOW = 75;
-constexpr int RANDOM_HIGH = 100;
 constexpr unsigned ALL_SCHOOLS = ~0U;
 
 int truncated(double value)
 {
 	return static_cast<int>(std::clamp(value, -2.0e9, 2.0e9));
+}
+}
+
+namespace
+{
+/// Weighs the losses of the enemy against the own ones
+int areaValue(long long enemyLoss, long long ownLoss, long long own, long long foe)
+{
+	ownLoss = std::max(0LL, ownLoss);
+	if(enemyLoss <= ownLoss || ownLoss >= own)
+		return 0;
+	if(foe > 0 && static_cast<double>(enemyLoss) / foe <= static_cast<double>(ownLoss) / std::max(1LL, own))
+		return 0;
+	return truncated(static_cast<double>(enemyLoss - ownLoss));
 }
 }
 
@@ -179,10 +190,10 @@ void SpellSelector::strikeLists()
 	}
 }
 
-void SpellSelector::prepare(const HeroCaster & caster, int activeStack, bool partingShot)
+void SpellSelector::prepare(int ownSide, int activeStack, bool partingShot)
 {
 	active = activeStack;
-	side = caster.side;
+	side = ownSide;
 	ctx = model.context(side);
 	if(partingShot)
 		ctx.bodyCount = true;
@@ -197,7 +208,19 @@ void SpellSelector::prepare(const HeroCaster & caster, int activeStack, bool par
 
 	model.assignTargets(side, -1, false, ctx);
 	model.assignTargets(1 - side, -1, false, model.context(1 - side));
+
+	side = 1 - ownSide;
 	strikeLists();
+	swapViews();
+	side = ownSide;
+	strikeLists();
+}
+
+void SpellSelector::swapViews()
+{
+	melee.swap(enemyMelee);
+	ranged.swap(enemyRanged);
+	canAttack.swap(enemyCanAttack);
 }
 
 int SpellSelector::hitValue(const SpellData & spell, int amount, int t) const
@@ -260,7 +283,8 @@ int SpellSelector::slowValue(const SpellData & spell, int e) const
 
 	const int newSpeed = std::max(1, enemy.speed * spell.masteryValue / 100);
 	int value = 0;
-	if(before == 1)
+	// no stack has the scratch copy as its target
+	if(before == 1 && !pricing)
 	{
 		for(int a = 0; a < model.size(); ++a)
 		{
@@ -279,7 +303,7 @@ int SpellSelector::slowValue(const SpellData & spell, int e) const
 			value += total(e) * (ctx.roundsAhead - before + 1) / ctx.roundsAhead - total(e) * (ctx.roundsAhead - after + 1) / ctx.roundsAhead;
 		}
 	}
-	return truncated(value * rules.work(spell, e));
+	return truncated(value * workOn(spell, e));
 }
 
 int SpellSelector::fortuneValue(const SpellData & spell, int s) const
@@ -344,7 +368,10 @@ int SpellSelector::protectValue(const SpellData & spell, int s, unsigned schools
 			continue;
 		if(rules.work(threat, s) <= 0)
 			continue;
-		int damage = rules.spellDamage(threat, s, threat.base);
+		// the original applies the hero bonuses of the protected side to the spell of the enemy
+		SpellData applied = threat;
+		applied.casterSide = own.side;
+		int damage = rules.spellDamage(applied, s, threat.base);
 		if(damage == 0)
 			continue;
 		const int kept = damage * keep / 100;
@@ -364,7 +391,7 @@ int SpellSelector::enchantmentValue(const SpellData & spell, int t)
 	const int turns = spell.duration;
 	const int e = targetOf(t).target;
 	const bool now = targetNow(t);
-	const double work = rules.work(spell, t);
+	const double work = workOn(spell, t);
 	const auto withWork = [work](int value) { return truncated(value * work); };
 
 	switch(spell.type)
@@ -386,9 +413,8 @@ int SpellSelector::enchantmentValue(const SpellData & spell, int t)
 	{
 		if(!now)
 			return 0;
-		const int tier = stack(e).tier;
-		const bool dragon = tier >= 7;
-		return dragon ? attackPointGain(t, e, turns, m) : 0;
+		const int needed = stack(e).slayerLevel;
+		return needed >= 0 && needed <= spell.mastery ? attackPointGain(t, e, turns, m) : 0;
 	}
 	case SpellType::FRENZY:
 	{
@@ -453,12 +479,13 @@ int SpellSelector::enchantmentValue(const SpellData & spell, int t)
 		int healed = std::min(spell.base, s.topDamage);
 		if(victoryNear && s.topDamage + s.forecastDamage < s.hp)
 			healed = 0;
-		return truncated(model.perHeadValue(ctx, s, s.canShoot) * healed / s.hp);
+		const int removed = pricing ? 0 : cancelValue(t, true);
+		return removed + truncated(model.perHeadValue(ctx, stack(t), stack(t).canShoot) * healed / stack(t).hp);
 	}
 	case SpellType::PROTECTION:
 		return protectValue(spell, t, spell.schools, 5, m);
 	case SpellType::ANTI_MAGIC:
-		return protectValue(spell, t, ALL_SCHOOLS, m, 0);
+		return (pricing ? 0 : cancelValue(t, false)) + protectValue(spell, t, ALL_SCHOOLS, m, 0);
 	case SpellType::MAGIC_MIRROR:
 		return protectValue(spell, t, ALL_SCHOOLS, 5, 100 - 2 * m);
 	case SpellType::CLONE:
@@ -505,7 +532,7 @@ int SpellSelector::enchantmentValue(const SpellData & spell, int t)
 	}
 	case SpellType::DISRUPTING_RAY:
 	{
-		if(ctx.bodyCount)
+		if(ctx.bodyCount || pricing)
 			return 0;
 		bool targeted = false;
 		for(int i = 0; i < model.size(); ++i)
@@ -516,7 +543,21 @@ int SpellSelector::enchantmentValue(const SpellData & spell, int t)
 		return withWork(truncated(total(t) - total(t) * std::sqrt(std::max(0.0, 1 - 0.05 * m))));
 	}
 	case SpellType::DISPEL:
+		return pricing ? 0 : cancelValue(t, false);
+	case SpellType::HYPNOTIZE:
+		return hypnotizeValue(spell, t);
+	case SpellType::POISON:
+		return victoryNear ? 0 : model.lossValue(ctx, s, s.canShoot, (s.hp - s.topDamage) / 2, ctx.bodyCount);
+	case SpellType::AGING:
+		return victoryNear ? 0 : total(t) / 3;
+	case SpellType::DISEASE:
+		if(!canAttack[t] || ctx.bodyCount)
+			return 0;
+		return truncated((total(t) - 0.9 * total(t)) * turns);
 	case SpellType::NONE:
+	case SpellType::SACRIFICE:
+	case SpellType::TELEPORT:
+	case SpellType::BERSERK_EFFECT:
 	case SpellType::CHAIN_LIGHTNING:
 	case SpellType::DAMAGE_AREA:
 	case SpellType::DAMAGE_MASS:
@@ -577,7 +618,7 @@ SpellChoice SpellSelector::enchantment(const SpellData & spell)
 {
 	SpellChoice best;
 	best.spell = spell.id;
-	long long massValue = 0;
+	long long massTotal = 0;
 
 	const auto consider = [&](int wantedSide, bool harmful)
 	{
@@ -586,13 +627,21 @@ SpellChoice SpellSelector::enchantment(const SpellData & spell)
 			const Stack & s = stack(t);
 			if((s.side == side) != (wantedSide == side) || s.attacksDisabled() || s.isTower() || s.position == NO_HEX)
 				continue;
-			if(rules.work(spell, t) <= 0 || (spell.type != SpellType::DAMAGE_SINGLE && rules.hasEffect(spell, t)))
+			const bool repeatable = spell.type == SpellType::DAMAGE_SINGLE || spell.type == SpellType::DISPEL || spell.type == SpellType::CURE;
+			if(rules.work(spell, t) <= 0 || (!repeatable && rules.hasEffect(spell, t)))
 				continue;
 
-			const int value = enchantmentValue(spell, t);
+			int value = enchantmentValue(spell, t);
+			// a single-target spell may be thrown back by an active Magic Mirror
+			if(!spell.mass && harmful && value > 0 && spell.type != SpellType::DISPEL)
+			{
+				for(const SpellData & effect : rules.activeEffects(t))
+					if(effect.type == SpellType::MAGIC_MIRROR)
+						value = truncated(static_cast<double>(value) * (100 - 2 * effect.masteryValue) / 100);
+			}
 			if(spell.mass)
 			{
-				massValue += value;
+				massTotal += value;
 				continue;
 			}
 			if(value > 0 && (best.target < 0 || value > best.score))
@@ -605,32 +654,57 @@ SpellChoice SpellSelector::enchantment(const SpellData & spell)
 		}
 	};
 
-	if(spell.alignment >= 0)
+	if(spell.type == SpellType::DISPEL)
+	{
 		consider(side, false);
-	if(spell.alignment <= 0)
-		consider(1 - side, true);
+		// from Advanced on enemies may be dispelled too; at Expert the original keeps only their sum
+		if(spell.mastery >= 2)
+		{
+			if(spell.mass)
+				massTotal = 0;
+			consider(1 - side, true);
+		}
+	}
+	else
+	{
+		if(spell.alignment >= 0)
+			consider(side, false);
+		if(spell.alignment <= 0)
+			consider(1 - side, true);
+	}
 
 	if(spell.mass)
 	{
-		best.score = truncated(static_cast<double>(massValue));
+		best.score = truncated(static_cast<double>(massTotal));
 		best.castNow = true;
 		best.target = -1;
 	}
 	return best;
 }
 
-namespace
+long long SpellSelector::areaLosses(const SpellData & spell, Hex centre) const
 {
-/// Weighs the losses of the enemy against the own ones
-int areaValue(long long enemyLoss, long long ownLoss, long long own, long long foe)
-{
-	ownLoss = std::max(0LL, ownLoss);
-	if(enemyLoss <= ownLoss || ownLoss >= own)
-		return 0;
-	if(foe > 0 && static_cast<double>(enemyLoss) / foe <= static_cast<double>(ownLoss) / std::max(1LL, own))
-		return 0;
-	return truncated(static_cast<double>(enemyLoss - ownLoss));
-}
+	long long enemyLoss = 0;
+	long long ownLoss = 0;
+	for(int t = 0; t < model.size(); ++t)
+	{
+		const Stack & s = stack(t);
+		if(!s.alive() || s.position == NO_HEX)
+			continue;
+		if(centre != NO_HEX)
+		{
+			const auto touches = [&](Hex h)
+			{
+				return onField(h) && hexDistance(centre, h) <= spell.radius && (spell.hitsCentre || h != centre);
+			};
+			if(!touches(s.position) && !touches(s.front()))
+				continue;
+		}
+		if(rules.work(spell, t) <= 0)
+			continue;
+		(s.side == side ? ownLoss : enemyLoss) += hitValue(spell, spell.base, t);
+	}
+	return areaValue(enemyLoss, ownLoss, ctx.own, ctx.foe);
 }
 
 SpellChoice SpellSelector::area(const SpellData & spell)
@@ -639,30 +713,7 @@ SpellChoice SpellSelector::area(const SpellData & spell)
 	best.spell = spell.id;
 	best.castNow = true;
 
-	const auto valueOf = [&](Hex centre)
-	{
-		long long enemyLoss = 0;
-		long long ownLoss = 0;
-		for(int t = 0; t < model.size(); ++t)
-		{
-			const Stack & s = stack(t);
-			if(!s.alive() || s.position == NO_HEX)
-				continue;
-			if(centre != NO_HEX)
-			{
-				const auto touches = [&](Hex h)
-				{
-					return onField(h) && hexDistance(centre, h) <= spell.radius && (spell.hitsCentre || h != centre);
-				};
-				if(!touches(s.position) && !touches(s.front()))
-					continue;
-			}
-			if(rules.work(spell, t) <= 0)
-				continue;
-			(s.side == side ? ownLoss : enemyLoss) += hitValue(spell, spell.base, t);
-		}
-		return areaValue(enemyLoss, ownLoss, ctx.own, ctx.foe);
-	};
+	const auto valueOf = [&](Hex centre) { return static_cast<int>(areaLosses(spell, centre)); };
 
 	if(spell.type == SpellType::DAMAGE_MASS)
 	{
@@ -684,13 +735,9 @@ SpellChoice SpellSelector::area(const SpellData & spell)
 	return best;
 }
 
-SpellChoice SpellSelector::chain(const SpellData & spell)
+int SpellSelector::chainFrom(const SpellData & spell, int start) const
 {
-	SpellChoice best;
-	best.spell = spell.id;
-	best.castNow = true;
 	const int jumps = spell.mastery >= 2 ? 5 : 4;
-
 	const auto centre = [&](int t)
 	{
 		const Stack & s = stack(t);
@@ -700,43 +747,53 @@ SpellChoice SpellSelector::chain(const SpellData & spell)
 		return std::make_pair(x, 42 * row(s.position));
 	};
 
+	if(!stack(start).alive() || rules.work(spell, start) <= 0)
+		return 0;
+
+	long long enemyLoss = 0;
+	long long ownLoss = 0;
+	std::vector<bool> hit(model.size(), false);
+	int current = start;
+	int amount = spell.base;
+	for(int jump = 0; jump < jumps && current >= 0; ++jump)
+	{
+		hit[current] = true;
+		(stack(current).side == side ? ownLoss : enemyLoss) += hitValue(spell, amount, current);
+		amount /= 2;
+
+		int next = -1;
+		int nextDistance = 0;
+		for(int t = 0; t < model.size(); ++t)
+		{
+			if(hit[t] || !stack(t).alive() || rules.work(spell, t) <= 0)
+				continue;
+			const auto a = centre(current);
+			const auto b = centre(t);
+			const int dx = a.first - b.first;
+			const int dy = a.second - b.second;
+			const int distance = static_cast<int>(std::sqrt(static_cast<double>(dx * dx + dy * dy)));
+			if(next < 0 || distance < nextDistance)
+			{
+				next = t;
+				nextDistance = distance;
+			}
+		}
+		current = next;
+	}
+	return areaValue(enemyLoss, ownLoss, ctx.own, ctx.foe);
+}
+
+SpellChoice SpellSelector::chain(const SpellData & spell)
+{
+	SpellChoice best;
+	best.spell = spell.id;
+	best.castNow = true;
+
 	for(int start = 0; start < model.size(); ++start)
 	{
-		if(stack(start).side == side || !stack(start).alive() || rules.work(spell, start) <= 0)
+		if(stack(start).side == side || !stack(start).alive())
 			continue;
-
-		long long enemyLoss = 0;
-		long long ownLoss = 0;
-		std::vector<bool> hit(model.size(), false);
-		int current = start;
-		int amount = spell.base;
-		for(int jump = 0; jump < jumps && current >= 0; ++jump)
-		{
-			hit[current] = true;
-			(stack(current).side == side ? ownLoss : enemyLoss) += hitValue(spell, amount, current);
-			amount /= 2;
-
-			int next = -1;
-			int nextDistance = 0;
-			for(int t = 0; t < model.size(); ++t)
-			{
-				if(hit[t] || !stack(t).alive() || rules.work(spell, t) <= 0)
-					continue;
-				const auto a = centre(current);
-				const auto b = centre(t);
-				const int dx = a.first - b.first;
-				const int dy = a.second - b.second;
-				const int distance = static_cast<int>(std::sqrt(static_cast<double>(dx * dx + dy * dy)));
-				if(next < 0 || distance < nextDistance)
-				{
-					next = t;
-					nextDistance = distance;
-				}
-			}
-			current = next;
-		}
-
-		const int value = areaValue(enemyLoss, ownLoss, ctx.own, ctx.foe);
+		const int value = chainFrom(spell, start);
 		if(value > best.score)
 		{
 			best.score = value;
@@ -766,6 +823,10 @@ SpellChoice SpellSelector::revive(const SpellData & spell)
 		if(n < 1)
 			continue;
 
+		// revived creatures that vanish again are of no use once the battle is nearly won
+		if(spell.temporary && victoryNear)
+			continue;
+
 		int value = truncated(model.perHeadValue(ctx, s, s.canShoot) * n);
 		if(ctx.ownAwake > ctx.foeAwake && ctx.roundsAhead <= 1)
 			value *= 2;
@@ -775,16 +836,264 @@ SpellChoice SpellSelector::revive(const SpellData & spell)
 		best.score = value;
 		best.target = i;
 		best.hex = s.position;
-		best.castNow = i == active || victoryNear;
-		if(!best.castNow)
+		best.castNow = i == active || victoryNear || nobodyElseActs();
+	}
+	return best;
+}
+
+bool SpellSelector::nobodyElseActs() const
+{
+	for(int j = 0; j < model.size(); ++j)
+		if(j != active && stack(j).side == side && stack(j).alive() && !stack(j).attacksDisabled() && !stack(j).hasActed)
+			return false;
+	return true;
+}
+
+SpellChoice SpellSelector::sacrifice(const SpellData & spell)
+{
+	SpellChoice best;
+	best.spell = spell.id;
+
+	for(int r = 0; r < model.size(); ++r)
+	{
+		const Stack & receiver = stack(r);
+		const int dead = receiver.originalCount - receiver.count;
+		if(receiver.side != side || receiver.position == NO_HEX || dead < 1 || rules.work(spell, r) <= 0)
+			continue;
+		for(int d = 0; d < model.size(); ++d)
 		{
-			best.castNow = true;
-			for(int j = 0; j < model.size(); ++j)
-				if(j != active && stack(j).side == side && stack(j).alive() && !stack(j).attacksDisabled() && !stack(j).hasActed)
-					best.castNow = false;
+			const Stack & donor = stack(d);
+			if(d == r || donor.side != side || !donor.alive() || donor.isSiegeWeapon() || donor.summoned || donor.undead)
+				continue;
+
+			long long n = static_cast<long long>(spell.power + spell.masteryValue + donor.hp) * donor.count / receiver.hp;
+			if(n > dead && dead < receiver.originalCount * 3 / 4 && !victoryNear)
+				continue;
+			n = std::min<long long>(n, dead);
+			if(n < 1)
+				continue;
+
+			// the original takes the ability to shoot from the donor
+			int value = truncated(model.perHeadValue(ctx, receiver, donor.canShoot) * n) - total(d);
+			if(value <= 0)
+				continue;
+			if(ctx.ownAwake > ctx.foeAwake && ctx.roundsAhead <= 1)
+				value *= 2;
+			if(value <= best.score)
+				continue;
+
+			best.score = value;
+			best.target = r;
+			best.secondTarget = d;
+			best.hex = receiver.position;
+			best.castNow = r == active || victoryNear || nobodyElseActs();
 		}
 	}
 	return best;
+}
+
+SpellChoice SpellSelector::teleport(const SpellData & spell)
+{
+	SpellChoice best;
+	best.spell = spell.id;
+
+	for(int i = 0; i < model.size(); ++i)
+	{
+		const Stack & s = stack(i);
+		if(s.side != side || !s.alive() || s.hasActed || s.canShoot || s.isSiegeWeapon() || rules.work(spell, i) <= 0)
+			continue;
+
+		const Decision old = decider.meleeTurn(i);
+		const Decision trial = decider.teleportTrial(i, rules.teleportHexes(spell, i));
+		if(trial.kind != Decision::Kind::ATTACK)
+			continue;
+
+		const int value = trial.score - old.score;
+		if(value > best.score)
+		{
+			best.score = value;
+			best.target = i;
+			best.hex = trial.hex;
+			best.castNow = i == active || s.incapacitated || nobodyElseActs();
+		}
+	}
+
+	model.assignTargets(side, -1, false, ctx);
+	model.assignTargets(1 - side, -1, false, model.context(1 - side));
+	return best;
+}
+
+int SpellSelector::turncoat(int e, int x) const
+{
+	if(stack(x).side == side)
+		return 0;
+	const Stack & a = stack(e);
+	const bool shot = a.canShoot;
+	int ownHits = CombatModel::hits(a);
+	int otherHits = CombatModel::hits(stack(x));
+	model.exchange(ctx, e, ownHits, x, otherHits, shot, 0);
+	return model.lossValue(ctx, a, shot, CombatModel::hits(a) - ownHits, ctx.bodyCount)
+		+ model.lossValue(ctx, stack(x), shot, CombatModel::hits(stack(x)) - otherHits, ctx.bodyCount);
+}
+
+int SpellSelector::hypnotizeValue(const SpellData & spell, int t)
+{
+	const Stack & s = stack(t);
+	if(victoryNear || s.attacksDisabled())
+		return 0;
+	static constexpr std::array<int, 4> TURNS = {1, 1, 2, 3};
+	int turns = std::min(TURNS.at(std::clamp(spell.mastery, 0, 3)), ctx.roundsAhead);
+	if(s.hasActed)
+		--turns;
+	if(turns <= 0)
+		return 0;
+
+	const int limit = s.speed * turns;
+	const CombatPath path = model.searchPaths(t, s.speed, limit, side);
+	int best = 0;
+	for(int x = 0; x < model.size(); ++x)
+	{
+		const Stack & other = stack(x);
+		if(x == t || other.side == side || !other.alive() || other.isTower())
+			continue;
+		const int cost = path.enemyCost(other.position, other.front());
+		if(!s.canShoot && (cost < 0 || cost > limit))
+			continue;
+		best = std::max(best, turncoat(t, x));
+	}
+	return best;
+}
+
+void SpellSelector::removeEffect(Stack & s, const SpellData & effect)
+{
+	const int m = effect.masteryValue;
+	const double tableAverage = (s.minDamage + s.maxDamage) / 2.0;
+	switch(effect.type)
+	{
+	case SpellType::STONE_SKIN:
+		s.defense -= m;
+		break;
+	case SpellType::BLOODLUST:
+		s.attackMelee -= m;
+		break;
+	case SpellType::PRECISION:
+		s.attackRanged -= m;
+		break;
+	case SpellType::WEAKNESS:
+		s.attackMelee += m;
+		break;
+	case SpellType::PRAYER:
+		s.attackMelee -= m;
+		s.attackRanged -= m;
+		s.defense -= m;
+		s.speed -= m;
+		break;
+	case SpellType::HASTE:
+		s.speed -= m;
+		break;
+	case SpellType::SLOW:
+		if(m > 0)
+			s.speed = s.speed * 100 / m;
+		break;
+	case SpellType::SHIELD:
+		if(m > 0)
+			s.reductionMelee *= 100.0f / static_cast<float>(m);
+		break;
+	case SpellType::AIR_SHIELD:
+		if(m > 0)
+			s.reductionRanged *= 100.0f / static_cast<float>(m);
+		break;
+	case SpellType::BLESS:
+	case SpellType::CURSE:
+		s.averageDamage = tableAverage;
+		break;
+	case SpellType::FIRE_SHIELD:
+		s.fireShield = 0;
+		break;
+	case SpellType::BLIND:
+		s.incapacitated = false;
+		s.longDisabled = false;
+		break;
+	default:
+		// Disrupting Ray stays and the remaining effects do not change the values of a stack
+		break;
+	}
+}
+
+int SpellSelector::cancelValue(int t, bool harmfulOnly)
+{
+	std::vector<SpellData> effects = rules.activeEffects(t);
+	std::stable_sort(effects.begin(), effects.end(), [](const SpellData & a, const SpellData & b) { return a.id < b.id; });
+
+	const Stack original = model.stack(t);
+	const Context ownView = ctx;
+	const int ownSide = side;
+	const Context enemyView = model.context(1 - side);
+	const bool mine = original.side == side;
+
+	long long sum = 0;
+	pricing = true;
+	for(const SpellData & effect : effects)
+	{
+		const bool harmful = effect.alignment < 0;
+		if(harmfulOnly ? !harmful : effect.type == SpellType::POISON)
+			continue;
+		if(effect.type != SpellType::DISRUPTING_RAY)
+			removeEffect(model.stack(t), effect);
+
+		const bool byEnemy = harmful == mine;
+		side = byEnemy ? 1 - ownSide : ownSide;
+		ctx = byEnemy ? enemyView : ownView;
+		if(byEnemy)
+			swapViews();
+
+		long long price = 0;
+		if(effect.type == SpellType::BERSERK_EFFECT)
+			price = turncoat(t, t);
+		else
+			price = enchantmentValue(effect, t);
+		sum += byEnemy ? price : -price;
+		if(byEnemy)
+			swapViews();
+
+		side = ownSide;
+		ctx = ownView;
+	}
+	pricing = false;
+	model.stack(t) = original;
+	return truncated(static_cast<double>(sum));
+}
+
+void SpellSelector::prepareView(const HeroCaster & enemy, int ownSide, int activeStack)
+{
+	enemyCaster = &enemy;
+	prepare(ownSide, activeStack, false);
+}
+
+int SpellSelector::massValue(const SpellData & spell)
+{
+	SpellData mass = spell;
+	mass.mass = true;
+	return enchantment(mass).score;
+}
+
+int SpellSelector::damageValueAt(const SpellData & spell, Hex hex)
+{
+	switch(spell.type)
+	{
+	case SpellType::DAMAGE_AREA:
+		return static_cast<int>(areaLosses(spell, hex));
+	case SpellType::CHAIN_LIGHTNING:
+	{
+		const int start = model.field.stackAt(hex);
+		return start < 0 ? 0 : chainFrom(spell, start);
+	}
+	default:
+	{
+		const int t = model.field.stackAt(hex);
+		return t < 0 || stack(t).side == side || rules.work(spell, t) <= 0 ? 0 : hitValue(spell, spell.base, t);
+	}
+	}
 }
 
 SpellChoice SpellSelector::summon(const SpellData & spell)
@@ -862,6 +1171,12 @@ SpellChoice SpellSelector::evaluate(const SpellData & spell, int mana)
 	case SpellType::EARTHQUAKE:
 		choice = earthquake(spell);
 		break;
+	case SpellType::SACRIFICE:
+		choice = sacrifice(spell);
+		break;
+	case SpellType::TELEPORT:
+		choice = teleport(spell);
+		break;
 	default:
 		choice = enchantment(spell);
 		break;
@@ -870,19 +1185,25 @@ SpellChoice SpellSelector::evaluate(const SpellData & spell, int mana)
 	if(choice.score <= 0)
 		return SpellChoice{};
 
+	const Tuning & tuning = model.field.tuning;
 	long long weighted = 0;
-	if(spell.cost <= 0 || mana >= PLENTY_OF_CASTS * spell.cost)
+	if(spell.cost <= 0 || mana >= tuning.plentyOfCasts * spell.cost)
 		weighted = static_cast<long long>(choice.score) * 5 / 2;
 	else
 		weighted = static_cast<long long>(choice.score * std::sqrt(static_cast<double>(mana / spell.cost)));
-	choice.score = static_cast<int>(weighted * random.range(RANDOM_LOW, RANDOM_HIGH) / 100);
+	choice.score = static_cast<int>(weighted * random.range(tuning.spellRandomLow, tuning.spellRandomHigh) / 100);
 	return choice;
 }
 
-SpellChoice SpellSelector::select(const HeroCaster & caster, const HeroCaster & enemy, int activeStack, bool partingShot)
+SpellChoice SpellSelector::select(const HeroCaster & caster, const HeroCaster & enemy, int activeStack, const std::function<bool()> & retreats)
 {
 	enemyCaster = &enemy;
-	prepare(caster, activeStack, partingShot);
+	prepare(caster.side, activeStack, false);
+
+	// a hero about to flee casts a last damage spell; only damage is counted then
+	const bool partingShot = retreats && retreats();
+	if(partingShot)
+		ctx.bodyCount = true;
 
 	const bool nothingToLose = victoryNear && std::none_of(model.field.stacks.begin(), model.field.stacks.end(), [&](const Stack & s)
 	{

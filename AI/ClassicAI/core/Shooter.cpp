@@ -16,9 +16,6 @@ namespace classicai
 
 namespace
 {
-constexpr int INCAPACITATED_DIVISOR = 10;
-constexpr int TURN_LIMIT = 5;
-constexpr int WALL_PREFERENCE = 3;
 constexpr int NO_WALL_VALUE = 100;
 }
 
@@ -38,12 +35,11 @@ int BattleDecider::shotDivisor(int attacker, int defender, const Context & ctx) 
 		return 1;
 	const Stack & e = stack(defender);
 	if(e.incapacitated)
-		return INCAPACITATED_DIVISOR;
+		return model.field.tuning.incapacitatedDivisor;
 	const bool hasTarget = defender < static_cast<int>(model.field.targets.size()) && model.field.targets[defender].target >= 0;
 	if(e.attacksDisabled() || !hasTarget)
-		return TURN_LIMIT;
-	const int time = model.targetTime(defender, e.speed);
-	return time > TURN_LIMIT ? TURN_LIMIT : time;
+		return model.field.tuning.turnLimit;
+	return std::min(model.targetTime(defender, e.speed), model.field.tuning.turnLimit);
 }
 
 int BattleDecider::shotValue(int attacker, int defender, const Context & ctx) const
@@ -158,7 +154,7 @@ std::optional<int> BattleDecider::wallTarget(int mover, int side, const Context 
 			idle += model.stackWorth(ctx, stack(i));
 
 	const bool prefersWall = ctx.foe == 0
-		|| (ctx.own > 0 && static_cast<double>(idle) / ctx.own > WALL_PREFERENCE * static_cast<double>(value) / ctx.foe);
+		|| (ctx.own > 0 && static_cast<double>(idle) / ctx.own > model.field.tuning.wallPreference * static_cast<double>(value) / ctx.foe);
 	if(!prefersWall)
 		return std::nullopt;
 	return randomWeakestWall();

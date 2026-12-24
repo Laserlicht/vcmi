@@ -1,7 +1,9 @@
 # Rules of the computer opponent, free of game headers so that its tests build without libvcmi
 set(classicAICore_SRCS
+		core/ArtifactValue.cpp
 		core/CombatModel.cpp
 		core/CombatPath.cpp
+		core/CreatureSpells.cpp
 		core/Hex.cpp
 		core/LookAhead.cpp
 		core/Machines.cpp
@@ -13,10 +15,12 @@ set(classicAICore_SRCS
 )
 
 set(classicAICore_HEADERS
+		core/ArtifactValue.h
 		core/Battle.h
 		core/BattleDecider.h
 		core/CombatModel.h
 		core/CombatPath.h
+		core/CreatureSpells.h
 		core/Hex.h
 		core/Random.h
 		core/Spells.h
@@ -29,6 +33,7 @@ add_library(ClassicAICore OBJECT ${classicAICore_SRCS} ${classicAICore_HEADERS})
 target_include_directories(ClassicAICore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 set(classicAI_SRCS
+		adapter/ArtifactReader.cpp
 		adapter/BattleReader.cpp
 		adapter/ClassicBattleAI.cpp
 		adapter/SpellReader.cpp
@@ -37,6 +42,7 @@ set(classicAI_SRCS
 set(classicAI_HEADERS
 		StdInc.h
 
+		adapter/ArtifactReader.h
 		adapter/BattleReader.h
 		adapter/ClassicBattleAI.h
 		adapter/SpellReader.h

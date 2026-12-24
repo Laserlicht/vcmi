@@ -10,6 +10,7 @@
 #include "StdInc.h"
 #include "ClassicBattleAI.h"
 
+#include "ArtifactReader.h"
 #include "BattleReader.h"
 #include "SpellReader.h"
 #include "../core/BattleDecider.h"
@@ -27,6 +28,7 @@
 #include "../../../lib/spells/Problem.h"
 #include "../../../lib/entities/artifact/CArtifact.h"
 #include "../../../lib/entities/artifact/CArtifactInstance.h"
+#include "../../../lib/mapping/CMapHeader.h"
 #include "../../../lib/mapObjects/CGHeroInstance.h"
 #include "../../../lib/mapObjects/CGTownInstance.h"
 
@@ -45,6 +47,7 @@ int GameRandom::range(int low, int high)
 
 ClassicBattleAI::ClassicBattleAI()
 	: random(std::make_unique<GameRandom>(std::make_unique<CRandomGenerator>()))
+	, spellDie(std::make_unique<CRandomGenerator>())
 {
 }
 
@@ -104,7 +107,24 @@ void ClassicBattleAI::activeStack(const BattleID & battleID, const CStack * stac
 				return;
 			}
 		}
+		const SpellReader spellRules(reader);
+		const SpellID rolled = stack->canCast() ? cb->getBattle(battleID)->getRandomCastedSpell(*spellDie, stack) : SpellID(SpellID::NONE);
+		const CreatureReader creatureRules(reader, spellRules, rolled);
+		const HeroCaster enemy = spellRules.caster(1 - s.controller(), false);
+		CreatureSpellSelector creatureSpells(decider, model, *random, spellRules, creatureRules, enemy);
+		decider.useCreatureSpells(&creatureSpells);
 		decision = decider.decide(mover);
+		decider.useCreatureSpells(nullptr);
+
+		if(decision.kind == Decision::Kind::CAST)
+		{
+			if(const auto cast = creatureCast(battleID, reader, mover, decision))
+			{
+				cb->battleMakeUnitAction(battleID, *cast);
+				return;
+			}
+			decision = decider.decide(mover);
+		}
 	}
 
 	cb->battleMakeUnitAction(battleID, toAction(battleID, reader, mover, decision));
@@ -123,13 +143,13 @@ bool ClassicBattleAI::castSpell(const BattleID & battleID, BattleReader & reader
 	if(caster.spells.empty())
 		return false;
 
-	// a hero about to flee casts a last damage spell
-	const bool partingShot = considerRetreat(battleID, reader, mover).has_value();
-
 	CombatModel model(reader.field, reader);
 	BattleDecider decider(model, *random);
 	SpellSelector selector(decider, model, *random, spellRules);
-	const SpellChoice choice = selector.select(caster, spellRules.caster(1 - side, false), mover, partingShot);
+	const SpellChoice choice = selector.select(caster, spellRules.caster(1 - side, false), mover, [&]()
+	{
+		return considerRetreat(battleID, reader, mover).has_value();
+	});
 	if(choice.spell < 0 || !choice.castNow)
 		return false;
 
@@ -138,7 +158,18 @@ bool ClassicBattleAI::castSpell(const BattleID & battleID, BattleReader & reader
 	const auto mechanics = spell->battleMechanics(&cast);
 
 	battle::Target target;
-	if(!mechanics->isMassive())
+	if(spell->getId() == SpellID::TELEPORT)
+	{
+		const Stack & moved = reader.field.stacks.at(choice.target);
+		target.emplace_back(reader.unit(choice.target));
+		target.emplace_back(BattleHex(BattleReader::gamePosition(moved, choice.hex)));
+	}
+	else if(spell->getId() == SpellID::SACRIFICE)
+	{
+		target.emplace_back(reader.unit(choice.target));
+		target.emplace_back(reader.unit(choice.secondTarget));
+	}
+	else if(!mechanics->isMassive())
 	{
 		if(choice.target >= 0)
 			target.emplace_back(reader.unit(choice.target));
@@ -174,6 +205,7 @@ BattleAction ClassicBattleAI::toAction(const BattleID & battleID, BattleReader &
 	case Decision::Kind::NONE:
 		return wait();
 	case Decision::Kind::DEFEND:
+	case Decision::Kind::CAST:
 		break;
 	case Decision::Kind::HEAL:
 		return BattleAction::makeHeal(unit, reader.unit(decision.target));
@@ -254,10 +286,29 @@ std::optional<BattleAction> ClassicBattleAI::considerRetreat(const BattleID & ba
 	info.onlyTownBesieged = battleSide == BattleSide::DEFENDER && info.townsWithTavern == 1
 		&& defended && defended->hasBuilt(BuildingID::TAVERN);
 
-	for(const auto & [slot, artifact] : hero->artifactsWorn)
-		info.artifactValue += artifact.getArt()->getType()->getPrice() / 2;
+	const auto worth = [player](const CArtifactInstance * artifact)
+	{
+		const CArtifact * type = artifact->getType();
+		return std::max<long long>(relicWorth(*type, *player), type->getPrice() / 2);
+	};
+	for(const auto & [position, slot] : hero->artifactsWorn)
+		if(!slot.locked)
+			info.artifactValue += worth(slot.getArt());
 	for(const auto & slot : hero->artifactsInBackpack)
-		info.artifactValue += slot.getArt()->getType()->getPrice() / 2;
+		info.artifactValue += worth(slot.getArt());
+
+	// the hero must not be lost if the enemy wins by defeating him
+	for(const auto & event : env->game()->getMapHeader()->triggeredEvents)
+	{
+		if(event.effect.type != EventEffect::VICTORY)
+			continue;
+		event.trigger.test([&](const EventCondition & condition)
+		{
+			if(condition.condition == EventCondition::DESTROY && condition.objectID == hero->id)
+				info.mustNotLose = true;
+			return false;
+		});
+	}
 	info.experience = hero->exp;
 	info.gold = player->resources[EGameResID::GOLD];
 	info.ransom = std::max(0, battle->battleGetSurrenderCost());
@@ -265,12 +316,39 @@ std::optional<BattleAction> ClassicBattleAI::considerRetreat(const BattleID & ba
 	CombatModel model(reader.field, reader);
 	BattleDecider decider(model, *random);
 	const bool retreat = decider.shouldRetreat(side, info);
-	for(auto & stack : reader.field.stacks)
-		stack.forecastDamage = 0;
 
 	if(!retreat)
 		return std::nullopt;
 	return BattleAction::makeRetreat(battleSide);
+}
+
+std::optional<BattleAction> ClassicBattleAI::creatureCast(const BattleID & battleID, BattleReader & reader, int mover, const Decision & decision) const
+{
+	const battle::Unit * unit = reader.unit(mover);
+	const auto battle = cb->getBattle(battleID);
+
+	if(unit->hasBonusOfType(BonusType::RANDOM_SPELLCASTER))
+		return BattleAction::makeRandomSpell(unit, reader.unit(decision.target)->getPosition());
+
+	const CSpell * spell = SpellID(decision.spell).toSpell();
+	battle::Target target;
+	if(decision.target >= 0)
+		target.emplace_back(reader.unit(decision.target));
+	else
+		target.emplace_back(BattleHex(decision.hex));
+
+	spells::BattleCast cast(battle.get(), unit, spells::Mode::CREATURE_ACTIVE, spell);
+	const auto mechanics = spell->battleMechanics(&cast);
+	spells::detail::ProblemImpl problem;
+	if(!mechanics->canBeCastAt(target, problem))
+	{
+		target = {battle::Destination(BattleHex(decision.hex))};
+		spells::detail::ProblemImpl second;
+		if(!mechanics->canBeCastAt(target, second))
+			return std::nullopt;
+	}
+	logAi->debug("ClassicAI creature casts %s with value %d", spell->getJsonKey(), decision.score);
+	return BattleAction::makeUnitSpell(unit, target, spell->getId());
 }
 
 void ClassicBattleAI::yourTacticPhase(const BattleID & battleID, int distance)

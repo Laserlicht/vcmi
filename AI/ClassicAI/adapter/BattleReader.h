@@ -59,6 +59,7 @@ private:
 	Stack readStack(const battle::Unit * unit) const;
 	void readObstacles();
 	void readSiege();
+	void readTuning();
 };
 
 }

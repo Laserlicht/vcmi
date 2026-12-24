@@ -10,9 +10,16 @@
 #pragma once
 
 #include "BattleReader.h"
-#include "../core/Spells.h"
+#include "../core/CreatureSpells.h"
+
+#include "../../../lib/constants/EntityIdentifiers.h"
 
 class CSpell;
+
+namespace spells
+{
+class Caster;
+}
 
 namespace classicai
 {
@@ -32,9 +39,35 @@ public:
 	int morale(int stack) const override;
 	int luck(int stack) const override;
 	bool immuneToMorale(int stack) const override;
+	std::vector<SpellData> activeEffects(int stack) const override;
+	std::vector<Hex> teleportHexes(const SpellData & spell, int stack) const override;
+
+	/// Values of a spell cast at a mastery level by the hero of a side or by a creature
+	SpellData describe(const CSpell & spell, int side, int casterStack, int mastery) const;
 
 private:
 	const BattleReader & reader;
+
+	const spells::Caster * casterOf(const SpellData & spell) const;
+};
+
+/// Deliberate spell casting of the creatures in a battle
+class CreatureReader : public ICreatureSpellRules
+{
+public:
+	/// `rolled` is the spell a creature with random damage spells casts this turn
+	CreatureReader(const BattleReader & reader, const SpellReader & spells, SpellID rolled)
+		: reader(reader), spells(spells), rolled(rolled)
+	{}
+
+	std::optional<CreatureCast> ability(int stack) const override;
+	bool canRaise(int caster, int target) const override;
+	std::vector<SpellData> usefulSpells(int caster, int target) const override;
+
+private:
+	const BattleReader & reader;
+	const SpellReader & spells;
+	SpellID rolled;
 };
 
 /// Value of a bonus in the effects of a spell at a mastery level, 0 if there is none

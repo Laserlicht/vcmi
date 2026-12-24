@@ -63,6 +63,7 @@ private:
 	std::shared_ptr<Environment> env;
 	std::shared_ptr<CBattleCallback> cb;
 	std::unique_ptr<GameRandom> random;
+	std::unique_ptr<vstd::RNG> spellDie;
 	std::map<BattleID, BattleSide> sides;
 	std::map<BattleID, Tactics> tactics;
 	bool useTactics = true;
@@ -72,6 +73,7 @@ private:
 	bool castSpell(const BattleID & battleID, BattleReader & reader, const CStack * stack, int mover);
 	BattleAction toAction(const BattleID & battleID, BattleReader & reader, int mover, const Decision & decision) const;
 	std::optional<BattleAction> considerRetreat(const BattleID & battleID, BattleReader & reader, int mover);
+	std::optional<BattleAction> creatureCast(const BattleID & battleID, BattleReader & reader, int mover, const Decision & decision) const;
 	void fillTacticQueue(const BattleID & battleID);
 	void continueTactics(const BattleID & battleID);
 };
