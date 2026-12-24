@@ -67,6 +67,9 @@ private:
 	std::map<BattleID, Tactics> tactics;
 	bool useTactics = true;
 
+	bool useSpells = true;
+
+	bool castSpell(const BattleID & battleID, BattleReader & reader, const CStack * stack, int mover);
 	BattleAction toAction(const BattleID & battleID, BattleReader & reader, int mover, const Decision & decision) const;
 	std::optional<BattleAction> considerRetreat(const BattleID & battleID, BattleReader & reader, int mover);
 	void fillTacticQueue(const BattleID & battleID);

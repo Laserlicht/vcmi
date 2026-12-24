@@ -11,6 +11,7 @@
 #include "ClassicBattleAI.h"
 
 #include "BattleReader.h"
+#include "SpellReader.h"
 #include "../core/BattleDecider.h"
 
 #include "../../../lib/CRandomGenerator.h"
@@ -21,6 +22,9 @@
 #include "../../../lib/battle/Unit.h"
 #include "../../../lib/callback/CBattleCallback.h"
 #include "../../../lib/callback/IGameInfoCallback.h"
+#include "../../../lib/spells/CSpell.h"
+#include "../../../lib/spells/ISpellMechanics.h"
+#include "../../../lib/spells/Problem.h"
 #include "../../../lib/entities/artifact/CArtifact.h"
 #include "../../../lib/entities/artifact/CArtifactInstance.h"
 #include "../../../lib/mapObjects/CGHeroInstance.h"
@@ -56,6 +60,7 @@ void ClassicBattleAI::initBattleInterface(std::shared_ptr<Environment> ENV, std:
 {
 	initBattleInterface(std::move(ENV), std::move(CB));
 	useTactics = preferences.enableTacticsUsage;
+	useSpells = preferences.enableSpellsUsage;
 }
 
 void ClassicBattleAI::battleStart(const BattleID & battleID, const CCreatureSet *, const CCreatureSet *, int3, const CGHeroInstance *, const CGHeroInstance *, BattleSide side, bool)
@@ -78,8 +83,12 @@ void ClassicBattleAI::activeStack(const BattleID & battleID, const CStack * stac
 	CombatModel model(reader.field, reader);
 	BattleDecider decider(model, *random);
 
-	Decision decision;
 	const Stack & s = reader.field.stacks.at(mover);
+	// the same stack is asked again after the spell, with the cast of the round used up
+	if(useSpells && !s.isSiegeWeapon() && !reader.field.tactics && castSpell(battleID, reader, stack, mover))
+		return;
+
+	Decision decision;
 	if(s.machine == Machine::CATAPULT)
 	{
 		const auto * hero = cb->getBattle(battleID)->battleGetOwnerHero(stack);
@@ -99,6 +108,53 @@ void ClassicBattleAI::activeStack(const BattleID & battleID, const CStack * stac
 	}
 
 	cb->battleMakeUnitAction(battleID, toAction(battleID, reader, mover, decision));
+}
+
+bool ClassicBattleAI::castSpell(const BattleID & battleID, BattleReader & reader, const CStack * stack, int mover)
+{
+	const auto battle = cb->getBattle(battleID);
+	const int side = static_cast<int>(sides.at(battleID));
+	const CGHeroInstance * hero = reader.hero(side);
+	if(!hero || reader.field.stacks.at(mover).controller() != side || battle->battleCanCastSpell(hero, spells::Mode::HERO) != ESpellCastProblem::OK)
+		return false;
+
+	const SpellReader spellRules(reader);
+	const HeroCaster caster = spellRules.caster(side, true);
+	if(caster.spells.empty())
+		return false;
+
+	// a hero about to flee casts a last damage spell
+	const bool partingShot = considerRetreat(battleID, reader, mover).has_value();
+
+	CombatModel model(reader.field, reader);
+	BattleDecider decider(model, *random);
+	SpellSelector selector(decider, model, *random, spellRules);
+	const SpellChoice choice = selector.select(caster, spellRules.caster(1 - side, false), mover, partingShot);
+	if(choice.spell < 0 || !choice.castNow)
+		return false;
+
+	const CSpell * spell = SpellID(choice.spell).toSpell();
+	spells::BattleCast cast(battle.get(), hero, spells::Mode::HERO, spell);
+	const auto mechanics = spell->battleMechanics(&cast);
+
+	battle::Target target;
+	if(!mechanics->isMassive())
+	{
+		if(choice.target >= 0)
+			target.emplace_back(reader.unit(choice.target));
+		else if(choice.hex != NO_HEX)
+			target.emplace_back(BattleHex(choice.hex));
+	}
+	// spells that are not aimed still expect one destination
+	if(target.empty())
+		target.emplace_back(BattleHex(BattleHex::INVALID));
+	spells::detail::ProblemImpl problem;
+	if(!mechanics->canBeCastAt(target, problem))
+		return false;
+
+	logAi->debug("ClassicAI casts %s with score %d", spell->getJsonKey(), choice.score);
+	cb->battleMakeSpellAction(battleID, BattleAction::makeHeroSpell(sides.at(battleID), target, spell->getId()));
+	return true;
 }
 
 BattleAction ClassicBattleAI::toAction(const BattleID & battleID, BattleReader & reader, int mover, const Decision & decision) const
@@ -184,7 +240,7 @@ std::optional<BattleAction> ClassicBattleAI::considerRetreat(const BattleID & ba
 	if(!reader.field.computer.at(side) || !playerID.isValidPlayer())
 		return std::nullopt;
 
-	const CGHeroInstance * hero = battle->battleGetFightingHero(battleSide);
+	const CGHeroInstance * hero = reader.hero(side);
 	const PlayerState * player = env->game()->getPlayerState(playerID);
 	if(!hero || !player || !battle->battleCanFlee())
 		return std::nullopt;

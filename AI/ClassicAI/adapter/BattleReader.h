@@ -15,6 +15,8 @@
 
 class CBattleCallback;
 class CPlayerBattleCallback;
+class CGHeroInstance;
+class CSpell;
 
 namespace battle
 {
@@ -36,6 +38,9 @@ public:
 	void terrain(int stack, std::bitset<FIELD_SIZE> & blocked, std::bitset<FIELD_SIZE> & slowing) const override;
 	int enemyAreaSpellDamage(int stack) const override;
 	int heroSpellForce(int side, int armyWorth) const override;
+
+	const CPlayerBattleCallback & game() const { return *battle; }
+	const CGHeroInstance * hero(int side) const;
 
 	/// Stack index of the unit, -1 if it is not part of the snapshot
 	int indexOf(const battle::Unit * unit) const;

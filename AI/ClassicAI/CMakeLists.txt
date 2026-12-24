@@ -7,6 +7,8 @@ set(classicAICore_SRCS
 		core/Machines.cpp
 		core/Melee.cpp
 		core/Shooter.cpp
+		core/Spells.cpp
+		core/SpellWorth.cpp
 		core/ThreatMap.cpp
 )
 
@@ -17,6 +19,8 @@ set(classicAICore_HEADERS
 		core/CombatPath.h
 		core/Hex.h
 		core/Random.h
+		core/Spells.h
+		core/SpellWorth.h
 )
 
 assign_source_group(${classicAICore_SRCS} ${classicAICore_HEADERS})
@@ -27,6 +31,7 @@ target_include_directories(ClassicAICore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set(classicAI_SRCS
 		adapter/BattleReader.cpp
 		adapter/ClassicBattleAI.cpp
+		adapter/SpellReader.cpp
 )
 
 set(classicAI_HEADERS
@@ -34,6 +39,7 @@ set(classicAI_HEADERS
 
 		adapter/BattleReader.h
 		adapter/ClassicBattleAI.h
+		adapter/SpellReader.h
 )
 
 assign_source_group(${classicAI_SRCS} ${classicAI_HEADERS})

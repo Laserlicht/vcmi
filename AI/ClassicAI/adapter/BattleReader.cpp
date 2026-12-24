@@ -9,6 +9,8 @@
  */
 #include "StdInc.h"
 #include "BattleReader.h"
+#include "SpellReader.h"
+#include "../core/SpellWorth.h"
 
 #include "../../../lib/GameLibrary.h"
 #include "../../../lib/StartInfo.h"
@@ -18,6 +20,7 @@
 #include "../../../lib/battle/CObstacleInstance.h"
 #include "../../../lib/battle/CPlayerBattleCallback.h"
 #include "../../../lib/battle/CUnitState.h"
+#include "../../../lib/battle/IBattleState.h"
 #include "../../../lib/battle/Unit.h"
 #include "../../../lib/bonuses/BonusCustomTypes.h"
 #include "../../../lib/bonuses/BonusSelector.h"
@@ -291,14 +294,46 @@ void BattleReader::terrain(int stack, std::bitset<FIELD_SIZE> & blocked, std::bi
 	}
 }
 
-int BattleReader::enemyAreaSpellDamage(int) const
+const CGHeroInstance * BattleReader::hero(int side) const
 {
-	return 0;
+	// the specification also reads the hero of the enemy, which the player callback does not offer
+	return battle->getBattle()->getSideHero(static_cast<BattleSide>(side));
 }
 
-int BattleReader::heroSpellForce(int, int) const
+int BattleReader::enemyAreaSpellDamage(int stack) const
 {
-	return 0;
+	const SpellReader spells(*this);
+	int result = 0;
+	const HeroCaster enemy = spells.caster(1 - field.stacks.at(stack).controller(), false);
+	for(const SpellData & spell : enemy.spells)
+	{
+		if(spell.type != SpellType::DAMAGE_AREA || spell.cost > enemy.mana)
+			continue;
+		const int damage = spells.spellDamage(spell, stack, spell.base);
+		result = std::max(result, static_cast<int>(damage * spells.work(spell, stack)));
+	}
+	return result;
+}
+
+int BattleReader::heroSpellForce(int side, int armyWorth) const
+{
+	const SpellReader spells(*this);
+	const HeroCaster caster = spells.caster(side, false);
+	int result = 0;
+	for(const SpellData & spell : caster.spells)
+	{
+		if(spell.type != SpellType::DAMAGE_SINGLE && spell.type != SpellType::DAMAGE_AREA)
+			continue;
+		SpellWorthInput input;
+		input.spellClass = SpellClass::DAMAGE;
+		input.aiValue = SpellID(spell.id).toSpell()->getLevelInfo(spell.mastery).aiValue;
+		input.mastery = spell.mastery;
+		input.power = spell.power;
+		input.casts = spell.cost > 0 ? caster.mana / spell.cost : 1000;
+		input.army = armyWorth;
+		result = std::max(result, plainSpellWorth(input, nullptr, 0));
+	}
+	return result;
 }
 
 int BattleReader::indexOf(const battle::Unit * u) const
