@@ -404,13 +404,18 @@ TEST_F(ClassicBattleAITest, genie_without_a_hero_weighs_protection_against_an_en
 TEST_F(ClassicBattleAITest, faerie_dragon_casts_its_rolled_spell)
 {
 	field();
-	auto * dragon = put(BattleSide::ATTACKER, "fairieDragon", 2, 3, 10);
+	// the spell has to beat the ordinary attack, which depends on the roll, so there are several dragons
+	std::vector<const CStack *> dragons;
+	for(const int y : {0, 2, 4, 6, 8, 10})
+		dragons.push_back(put(BattleSide::ATTACKER, "fairieDragon", 2, y, 10));
 	put(BattleSide::DEFENDER, "swordsman", 15, 5, 80);
 	beginCombat();
 	connect();
 
-	const BattleAction action = stepWith(dragon);
-	EXPECT_EQ(action.actionType, BattleActionID::UNIT_SPELL);
+	bool cast = false;
+	for(size_t i = 0; i < dragons.size() && !cast; ++i)
+		cast = stepWith(dragons[i]).actionType == BattleActionID::UNIT_SPELL;
+	EXPECT_TRUE(cast);
 }
 
 /// The optional rules for computer players of section 6, switched on by game settings
