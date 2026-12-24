@@ -218,6 +218,14 @@ std::vector<ArtifactEffectValue> effectsOf(const CArtifact & artifact, const CGH
 	return result;
 }
 
+}
+
+int artifactWorth(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player, bool worn, bool exact)
+{
+	const ArtifactHero values = describe(hero);
+	return artifactValue(effectsOf(artifact, hero, values, player, worn), values, worn, exact);
+}
+
 int equipValue(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player)
 {
 	const ArtifactHero values = describe(hero);
@@ -237,7 +245,6 @@ int equipValue(const CArtifact & artifact, const CGHeroInstance & hero, const Pl
 		replaced = artifactValue(effectsOf(*present->getType(), hero, values, player, true), values, true, false);
 	}
 	return replaced == std::numeric_limits<int>::min() ? std::max(0, value) : std::max(0, value - replaced);
-}
 }
 
 int relicWorth(const CArtifact & artifact, const PlayerState & player)

@@ -57,6 +57,8 @@ void ClassicBattleAI::initBattleInterface(std::shared_ptr<Environment> ENV, std:
 {
 	env = std::move(ENV);
 	cb = std::move(CB);
+	if(const auto player = cb->getPlayerID())
+		playerID = *player;
 }
 
 void ClassicBattleAI::initBattleInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CBattleCallback> CB, AutocombatPreferences preferences)

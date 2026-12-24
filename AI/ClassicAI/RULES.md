@@ -5,8 +5,9 @@ Code in `core/` is free of game headers and tested by `classicaitest`; `adapter/
 
 ## Status
 
-The battle AI (sections 2 to 5) and quick combat (section 6) are complete. The adventure map AI is not
-started, so `ClassicAI` can be selected as battle AI only.
+The battle AI (sections 2 to 5), quick combat (section 6) and the kingdom AI (sections 7 to 12) are
+implemented. `ClassicAI` can be selected as battle AI and as adventure map AI. The kingdom AI follows the
+specification with the simplifications and deviations listed below.
 
 | Section | Content | State | Code |
 |---|---|---|---|
@@ -18,11 +19,15 @@ started, so `ClassicAI` can be selected as battle AI only.
 | 5 | hero spells | done | `Spells` |
 | 6.1 - 6.3 | quick combat model | done | `lib/battle/QuickBattle`, `QuickBattleSetup` |
 | 6.4 | resolution by the model | done, by game settings | `server/battles/ComputerBattles.cpp` |
-| 6.5 | value of a prospective battle | done, no caller yet as the kingdom AI is missing | `QuickBattle` |
+| 6.5 | value of a prospective battle | done | `QuickBattle` |
 | 6.6 | army order before battle | done, by game setting | `QuickBattle`, `ComputerBattles.cpp` |
-| 7 - 11 | kingdom AI | missing | |
-| 12.3, 12.5 | spell value, artifact value | the parts the battle AI reads | `SpellWorth`, `ArtifactValue` |
-| 12.1, 12.2, 12.4, 12.6 | hero and skill values, equipping | missing | |
+| 7 | turn, hero order, town visit | done | `adventure/ClassicAdventureAI`, `Explorer`, `Kingdom` |
+| 8 | prices, reserve, building, trading, gifts | done | `core/kingdom/Economy`, `adventure/Kingdom` |
+| 9 | armies, recruiting, mage guild, hiring | done | `core/kingdom/Army`, `adventure/Recruiting` |
+| 10 | danger, paths, targets, walking, Grail | done, see below | `core/kingdom/Targeting`, `adventure/Routes`, `Explorer` |
+| 11 | object values and dialogs | done, see below | `adventure/Objects`, `ClassicAdventureAI` |
+| 12.1 - 12.5 | hero, skill, spell and artifact values | done | `core/kingdom/SkillValue`, `adventure/Values`, `ArtifactReader` |
+| 12.6 | equipping and exchanging | partly, see below | `adventure/Kingdom`, `ClassicAdventureAI` |
 
 Parameters per difficulty are in `config/ai/classic/classicai-settings.json`, the artifact effects of
 table 87 in `config/ai/classic/artifacts.json`. Mods may override both.
@@ -38,6 +43,15 @@ Not every quirk and constant has a test of its own.
   mechanics of the game. Magic terrain and cursed ground are not considered.
 - Eagle Eye and necromancy after a quick combat follow VCMI, not the certain rules of 6.4.
 - The round limit of 6.4 applies to every battle, as the server does not know whether it is displayed.
+- Equipping (12.6) puts backpack artifacts on by their value; it does not take worn items off by hero
+  strength, and combination artifacts are assembled by the game only.
+- The puzzle map (10.7) is not rendered: the explored share of the area around the Grail stands for the
+  known tiles.
+- Scholar, Eagle Eye and commanders are handled by the game.
+- The economic advantages of computer players (7.3) are VCMI's own difficulty settings: start resources and
+  weekly bonuses. They were not compared value by value with the specification.
+- Objects that the specification does not name are valued by the rewards their configuration would give.
+- A route is planned again by the game pathfinding costs; a step the game would reject ends the walk.
 
 ## Deviations because VCMI rules apply
 
@@ -51,6 +65,9 @@ Not every quirk and constant has a test of its own.
 | Random spells of Genies and their candidates | the list and conditions of the VCMI action |
 | Catapult without Ballistics | aimed by the game |
 | Destinations the game does not allow | the stack takes the allowed part of the way, otherwise it defends |
+
+The kingdom AI reads other players, their heroes and towns from the game state, as the specification
+computes danger, prey, threats and gifts from them.
 
 The hero of the enemy is read from the battle data, as the specification uses his spells and mana.
 
@@ -68,6 +85,8 @@ All default to the behaviour of VCMI. The values of the specification are:
 | `heroes.aiExplorerMovementBonus` | 50 | 7.2 |
 
 ## Tests
+
+The kingdom AI adapter has no tests of its own; it was run in headless games of computer players.
 
 `classicaitest` covers the rules without the game. `ClassicBattleAITest` and `ComputerBattleRulesTest` in
 `vcmitest` play battles in the game: every action of the AI has to be accepted by the server.

@@ -18,6 +18,12 @@ class PlayerState;
 namespace classicai
 {
 
+/// Sum of the effects of an artifact for the hero, see artifactValue
+int artifactWorth(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player, bool worn, bool exact);
+
+/// Value of equipping the artifact: its own value, minus what it replaces (equipValue of the specification)
+int equipValue(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player);
+
 /// Value of an artifact to the best hero of the player (relicWorth of the specification)
 int relicWorth(const CArtifact & artifact, const PlayerState & player);
 

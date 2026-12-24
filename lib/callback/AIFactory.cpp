@@ -26,6 +26,7 @@
 #endif
 #include "../../AI/EmptyAI/CEmptyAI.h"
 #include "../../AI/ClassicAI/adapter/ClassicBattleAI.h"
+#include "../../AI/ClassicAI/adapter/adventure/ClassicAdventureAI.h"
 
 std::shared_ptr<CGlobalAI> AIFactory::createAdventureAI(const std::string & name)
 {
@@ -40,6 +41,13 @@ std::shared_ptr<CGlobalAI> AIFactory::createAdventureAI(const std::string & name
 #else
 		throw std::runtime_error("Nullkiller2 is not available in this build!");
 #endif
+	}
+
+	if(name == "ClassicAI")
+	{
+		auto ret = std::make_shared<classicai::ClassicAdventureAI>();
+		ret->dllName = name;
+		return ret;
 	}
 
 	auto ret = std::make_shared<CEmptyAI>();
@@ -80,7 +88,7 @@ std::shared_ptr<CBattleGameInterface> AIFactory::createBattleAI(const std::strin
 
 bool AIFactory::isAvailableAdventureAI(const std::string & name)
 {
-	if(name == "EmptyAI")
+	if(name == "EmptyAI" || name == "ClassicAI")
 		return true;
 #ifdef ENABLE_NULLKILLER2_AI
 	if(name == "Nullkiller2")

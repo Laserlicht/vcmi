@@ -45,6 +45,13 @@ set(classicAI_SRCS
 		adapter/BattleReader.cpp
 		adapter/ClassicBattleAI.cpp
 		adapter/SpellReader.cpp
+		adapter/adventure/Routes.cpp
+		adapter/adventure/ClassicAdventureAI.cpp
+		adapter/adventure/Explorer.cpp
+		adapter/adventure/Kingdom.cpp
+		adapter/adventure/Objects.cpp
+		adapter/adventure/Recruiting.cpp
+		adapter/adventure/Values.cpp
 )
 
 set(classicAI_HEADERS
@@ -54,6 +61,14 @@ set(classicAI_HEADERS
 		adapter/BattleReader.h
 		adapter/ClassicBattleAI.h
 		adapter/SpellReader.h
+		adapter/adventure/AiState.h
+		adapter/adventure/Routes.h
+		adapter/adventure/ClassicAdventureAI.h
+		adapter/adventure/Explorer.h
+		adapter/adventure/Kingdom.h
+		adapter/adventure/Objects.h
+		adapter/adventure/Recruiting.h
+		adapter/adventure/Values.h
 )
 
 assign_source_group(${classicAI_SRCS} ${classicAI_HEADERS})
