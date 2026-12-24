@@ -1,0 +1,25 @@
+# Rules of the computer opponent, free of game headers so that its tests build without libvcmi
+set(classicAICore_SRCS
+		core/CombatModel.cpp
+		core/CombatPath.cpp
+		core/Hex.cpp
+		core/LookAhead.cpp
+		core/Machines.cpp
+		core/Melee.cpp
+		core/Shooter.cpp
+		core/ThreatMap.cpp
+)
+
+set(classicAICore_HEADERS
+		core/Battle.h
+		core/BattleDecider.h
+		core/CombatModel.h
+		core/CombatPath.h
+		core/Hex.h
+		core/Random.h
+)
+
+assign_source_group(${classicAICore_SRCS} ${classicAICore_HEADERS})
+
+add_library(ClassicAICore OBJECT ${classicAICore_SRCS} ${classicAICore_HEADERS})
+target_include_directories(ClassicAICore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

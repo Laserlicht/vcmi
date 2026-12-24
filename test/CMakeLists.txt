@@ -332,6 +332,8 @@ if(MOVE_ASSIGN)
 endif()
 add_subdirectory_with_folder("3rdparty" googletest EXCLUDE_FROM_ALL)
 
+add_subdirectory(classicAI)
+
 add_executable(vcmitest ${test_SRCS} ${test_HEADERS} ${mock_HEADERS})
 # Tests link the constituent object libraries rather than the facade: that keeps
 # lib globals single-instance and lets classes needed only by tests stay

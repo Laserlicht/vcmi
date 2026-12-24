@@ -15,6 +15,9 @@ if(ENABLE_MMAI)
 	add_subdirectory(MMAI)
 endif()
 
+# Adventure and combat AI
+add_subdirectory(ClassicAI)
+
 # Adventure AI's
 add_subdirectory(EmptyAI)
 
