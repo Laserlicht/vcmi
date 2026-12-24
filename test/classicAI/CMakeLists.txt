@@ -2,6 +2,7 @@ set(classicaitest_SRCS
 		BattleDeciderTest.cpp
 		CombatModelTest.cpp
 		CombatPathTest.cpp
+		KingdomTest.cpp
 		QuickBattleTest.cpp
 		# the model is free of game types and is compiled here to be tested without libvcmi
 		${CMAKE_SOURCE_DIR}/lib/battle/QuickBattle.cpp

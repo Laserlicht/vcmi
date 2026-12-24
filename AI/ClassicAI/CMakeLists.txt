@@ -1,5 +1,9 @@
 # Rules of the computer opponent, free of game headers so that its tests build without libvcmi
 set(classicAICore_SRCS
+		core/kingdom/Army.cpp
+		core/kingdom/Economy.cpp
+		core/kingdom/SkillValue.cpp
+		core/kingdom/Targeting.cpp
 		core/ArtifactValue.cpp
 		core/CombatModel.cpp
 		core/CombatPath.cpp
@@ -15,6 +19,10 @@ set(classicAICore_SRCS
 )
 
 set(classicAICore_HEADERS
+		core/kingdom/Army.h
+		core/kingdom/Economy.h
+		core/kingdom/SkillValue.h
+		core/kingdom/Targeting.h
 		core/ArtifactValue.h
 		core/Battle.h
 		core/BattleDecider.h
