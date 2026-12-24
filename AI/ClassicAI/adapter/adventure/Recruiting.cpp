@@ -22,6 +22,9 @@ Recruitment planRecruitment(const Values & values, const CGHeroInstance * hero, 
 {
 	Recruitment result;
 	const ArmyContext context = values.armyContext(hero, hasNeighbour);
+	ArmySlots neighbour{};
+	std::vector<ArmyMove> prepared;
+	prepareArmy(army, neighbour, context, prepared);
 
 	for(int round = 0; round < 32; ++round)
 	{

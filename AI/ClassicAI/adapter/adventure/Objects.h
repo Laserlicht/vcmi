@@ -9,6 +9,8 @@
  */
 #pragma once
 
+#include "../../../../lib/mapObjects/army/CStackBasicDescriptor.h"
+
 #include "Recruiting.h"
 
 class CGObjectInstance;
@@ -42,6 +44,8 @@ public:
 	static std::vector<Offer> dwellingOffers(const CGDwelling & dwelling);
 
 private:
+	int countOf(MapObjectID type) const;
+	int guardsValue(const CGHeroInstance & hero, const std::vector<CStackBasicDescriptor> & stacks) const;
 	long long hillFortGain(const CGHeroInstance & hero) const;
 	AiState & state;
 	Values & values;

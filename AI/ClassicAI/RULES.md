@@ -27,7 +27,7 @@ specification with the simplifications and deviations listed below.
 | 10 | danger, paths, targets, walking, Grail | done, see below | `core/kingdom/Targeting`, `adventure/Routes`, `Explorer` |
 | 11 | object values and dialogs | done, see below | `adventure/Objects`, `ClassicAdventureAI` |
 | 12.1 - 12.5 | hero, skill, spell and artifact values | done | `core/kingdom/SkillValue`, `adventure/Values`, `ArtifactReader` |
-| 12.6 | equipping and exchanging | partly, see below | `adventure/Kingdom`, `ClassicAdventureAI` |
+| 12.6 | equipping and exchanging | done | `adventure/Equipment` |
 
 Parameters per difficulty are in `config/ai/classic/classicai-settings.json`, the artifact effects of
 table 87 in `config/ai/classic/artifacts.json`. Mods may override both.
@@ -43,15 +43,22 @@ Not every quirk and constant has a test of its own.
   mechanics of the game. Magic terrain and cursed ground are not considered.
 - Eagle Eye and necromancy after a quick combat follow VCMI, not the certain rules of 6.4.
 - The round limit of 6.4 applies to every battle, as the server does not know whether it is displayed.
-- Equipping (12.6) puts backpack artifacts on by their value; it does not take worn items off by hero
-  strength, and combination artifacts are assembled by the game only.
-- The puzzle map (10.7) is not rendered: the explored share of the area around the Grail stands for the
-  known tiles.
+- The puzzle map (10.7) reads the piece images of the game data. With replaced images in another format
+  there is no Grail guess.
 - Scholar, Eagle Eye and commanders are handled by the game.
-- The economic advantages of computer players (7.3) are VCMI's own difficulty settings: start resources and
-  weekly bonuses. They were not compared value by value with the specification.
+- The economic advantages of computer players (7.3) are VCMI's difficulty settings. Start resources and gold
+  factor equal the specification; its weekly wood and ore bonus is slightly higher, see the settings table.
+  The unscaled silo gold is not special cased.
 - Objects that the specification does not name are valued by the rewards their configuration would give.
-- A route is planned again by the game pathfinding costs; a step the game would reject ends the walk.
+- A route is planned with the game pathfinding costs; a step the game would reject ends the walk.
+- Route search (10.2): Fly and Water Walk are planned as straight hops instead of a second layer of tiles.
+  Missing Castle Gates are not planned to be built, a boat is only built at a standing shipyard, and guards
+  at the exits of one-way monoliths are not charged.
+- Enemy view (10.1): a tile next to a monster ends the enemy path instead of leading onto the monster.
+- Target choice (10.5): the reduced lethal danger of an objective does not carry over to later destinations.
+- Spell value (12.3): enchantments count every stack, also immune ones; mass damage spares a stack only
+  as a whole.
+- VCMI has no artifacts that are sold or need a skill, so their values of 11 are not used.
 
 ## Deviations because VCMI rules apply
 
@@ -82,11 +89,13 @@ All default to the behaviour of VCMI. The values of the specification are:
 | `combat.quickResolveAfterRounds` | 30 | 6.4 |
 | `combat.quickResolveLoserTakesArtifacts` | true | 6.4 |
 | `combat.aiArrangesArmy` | true | 6.6 |
-| `heroes.aiExplorerMovementBonus` | 50 | 7.2 |
+| `heroes.aiMovementBonus` | `{"base": {"queen": 75, "king": 75}, "explorer": {"queen": 50, "king": 50}, "players": 6}` | 7.2 |
+| `resources.weeklyBonusesAI` | VCMI's values, but wood and ore 300 (`queen`) and 425 (`king`) | 7.3 |
 
 ## Tests
 
-The kingdom AI adapter has no tests of its own; it was run in headless games of computer players.
+`ClassicAdventureTest` in `vcmitest` covers equipping, exchanging, walking and the puzzle images. Most of the
+kingdom AI adapter has no test of its own; it was run in headless games of computer players.
 
 `classicaitest` covers the rules without the game. `ClassicBattleAITest` and `ComputerBattleRulesTest` in
 `vcmitest` play battles in the game: every action of the AI has to be accepted by the server.

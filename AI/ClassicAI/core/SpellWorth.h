@@ -34,6 +34,7 @@ struct SpellWorthInput
 	int duration = 0;
 	int casts = 0; ///< affordable casts, 1000 for free spells
 	int army = 0; ///< army value of the hero
+	double damageFactor = 1; ///< what the hero adds to damage, such as Sorcery
 };
 
 /// Army value the spell is worth to a hero over a whole battle, for spells without a target weighting

@@ -10,6 +10,12 @@
 #include "StdInc.h"
 #include "Objects.h"
 
+#include "../../../../lib/entities/building/CBuilding.h"
+
+#include "../../../../lib/spells/CSpellHandler.h"
+
+#include "../../../../lib/mapObjects/TownBuildingInstance.h"
+
 #include "../../core/kingdom/Targeting.h"
 
 #include "../../../../lib/CPlayerState.h"
@@ -265,20 +271,10 @@ int Objects::rewardValue(const CGHeroInstance & hero, const Rewardable::Reward &
 
 	if(!reward.guards.empty())
 	{
-		CCreatureSet guards;
-		int slot = 0;
-		for(const auto & stack : reward.guards)
-			if(slot < 7)
-				guards.setCreature(SlotID(slot++), stack.getId(), stack.getCount());
-		long long strength = 0;
-		for(const auto & stack : reward.guards)
-		{
-			const int value = values.monsterValue(hero, stack.getId(), stack.getCount());
-			if(value <= LETHAL_CUTOFF)
-				return value;
-			strength += value;
-		}
-		result += strength;
+		const int fight = guardsValue(hero, reward.guards);
+		if(fight <= LETHAL_CUTOFF)
+			return fight;
+		result += fight;
 	}
 
 	if(reward.heroExperience > 0)
@@ -471,12 +467,78 @@ int Objects::ownTownValue(const CGHeroInstance & hero, const CGTownInstance & to
 			value = 0;
 		result += value;
 
+		if(hero.hasArt(ArtifactID::GRAIL) && !town.hasBuilt(BuildingID::GRAIL))
+		{
+			bool buildVictory = false;
+			bool here = false;
+			for(const auto & event : state.cb->getMapHeader()->triggeredEvents)
+				if(event.effect.type == EventEffect::VICTORY)
+					event.trigger.test([&](const EventCondition & condition)
+					{
+						if(condition.condition == EventCondition::HAVE_BUILDING && condition.objectType.as<BuildingID>() == BuildingID::GRAIL)
+						{
+							buildVictory = true;
+							here = here || condition.objectID == town.id;
+						}
+						return false;
+					});
+			if(!buildVictory)
+				result += values.relicValue(*ArtifactID(ArtifactID::GRAIL).toArtifact());
+			else if(here)
+				result += OBJECTIVE;
+		}
+		for(const auto & event : state.cb->getMapHeader()->triggeredEvents)
+			if(event.effect.type == EventEffect::VICTORY)
+				event.trigger.test([&](const EventCondition & condition)
+				{
+					if(condition.condition == EventCondition::TRANSPORT && condition.objectID == town.id && hero.hasArt(condition.objectType.as<ArtifactID>()))
+						result += OBJECTIVE;
+					return false;
+				});
+		// Legion parts left with the garrison hero raise the growth
+		if(guard && guard != &hero)
+			for(const auto & [position, slot] : hero.artifactsWorn)
+				if(!slot.locked && slot.getArt() && slot.getArt()->hasBonusOfType(BonusType::CREATURE_GROWTH))
+					result += values.artifactValue(*guard, *slot.getArt()->getType());
+		if(state.difficulty() > 0 && state.myHeroes().size() > 1 && (!guard || Values::skillSum(*guard) * 5 / 4 < Values::skillSum(hero))
+			&& guardsObjective(state, hero, town))
+			result += OBJECTIVE;
+
 		const auto threat = state.threats.find(town.id);
 		if(threat != state.threats.end() && threat->second > 0)
 			result += victory(EventCondition::CONTROL, town) ? OBJECTIVE : OBJECTIVE / std::max<size_t>(1, state.myTowns().size());
 	}
 
 	// what the visit itself brings
+	for(const auto & [id, building] : town.getTown()->buildings)
+	{
+		if(!town.hasBuilt(id))
+			continue;
+		if(building->marketModes.count(EMarketMode::RESOURCE_SKILL))
+		{
+			for(const auto & item : town.availableItemsIds(EMarketMode::RESOURCE_SKILL))
+				if(const SecondarySkill skill = item.as<SecondarySkill>(); skill.hasValue() && hero.canLearnSkill(skill) && hero.getSecSkillLevel(skill) == 0)
+					result += std::max(0, values.secondarySkillValue(hero, skill));
+		}
+	}
+	for(const auto & rewarding : town.rewardableBuildings)
+	{
+		if(!hero.getOwner().isValidPlayer() || rewarding.second->wasVisited(&hero))
+			continue;
+		for(const auto & info : rewarding.second->configuration.info)
+		{
+			if(info.visitType != Rewardable::EEventType::EVENT_FIRST_VISIT)
+				continue;
+			const Rewardable::Reward & reward = info.reward;
+			if(!reward.primary.empty() && reward.primary.size() > 3)
+			{
+				result += reward.primary[3] * state.memory(&hero).knowledgeValue + reward.primary[2] * state.memory(&hero).powerValue;
+				result += (reward.primary[0] + reward.primary[1]) * values.levelValue(hero);
+			}
+			if(reward.heroExperience > 0)
+				result += values.experience(hero, reward.heroExperience);
+		}
+	}
 	if(town.hasBuilt(BuildingID::MAGES_GUILD_1))
 	{
 		if(!hero.hasSpellbook())
@@ -493,6 +555,25 @@ int Objects::ownTownValue(const CGHeroInstance & hero, const CGTownInstance & to
 		}
 	}
 	return saturate(result);
+}
+
+int Objects::countOf(MapObjectID type) const
+{
+	int result = 0;
+	for(const auto & object : state.game().getMap().objects)
+		if(object && object->ID == type)
+			++result;
+	return std::max(1, result);
+}
+
+int Objects::guardsValue(const CGHeroInstance & hero, const std::vector<CStackBasicDescriptor> & stacks) const
+{
+	CCreatureSet guards;
+	int slot = 0;
+	for(const auto & stack : stacks)
+		if(slot < 7)
+			guards.setCreature(SlotID(slot++), stack.getId(), stack.getCount());
+	return slot == 0 ? 0 : values.battleValue(hero, nullptr, guards, PlayerColor::NEUTRAL, nullptr);
 }
 
 long long Objects::hillFortGain(const CGHeroInstance & hero) const
@@ -573,7 +654,7 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		long long value = values.resource(mine.producedResource, 2 * daily);
 		value = static_cast<long long>(static_cast<double>(value) * (1 + hostility(owner)));
 		if(victory(EventCondition::CONTROL, object))
-			value += OBJECTIVE;
+			value += OBJECTIVE / countOf(Obj::MINE);
 		return saturate(value + fight);
 	}
 	case Obj::CREATURE_GENERATOR1:
@@ -594,10 +675,15 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		}
 		const Recruitment recruits = planRecruitment(values, &hero, values.army(hero), dwellingOffers(dwelling), state.self().resources, true, false);
 		long long value = recruits.value;
-		if(ours && cost >= 400 && recruits.value < Values::worth(hero) / 3)
+		long long growth = 0;
+		for(const Purchase & purchase : recruits.purchases)
+			growth += static_cast<long long>(purchase.count) * purchase.offer.creature.toEntity(LIBRARY)->getAIValue();
+		if(ours && cost >= 400 && growth < Values::worth(hero) / 3)
 			value = 0;
-		if(!ours && victory(EventCondition::CONTROL, object))
-			value += OBJECTIVE;
+		const bool neutralCreature = !dwelling.creatures.empty() && !dwelling.creatures.front().second.empty()
+			&& !dwelling.creatures.front().second.front().toEntity(LIBRARY)->getFactionID().hasValue();
+		if(!ours && !neutralCreature && victory(EventCondition::CONTROL, object))
+			value += OBJECTIVE / countOf(object.ID);
 		return saturate(value + fight);
 	}
 	case Obj::LIGHTHOUSE:
@@ -633,6 +719,8 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		return std::max(values.experience(hero, 160), gold(320)) + std::max(values.experience(hero, 320), gold(480))
 			+ std::max(values.experience(hero, 465), gold(620)) + art / 20;
 	case Obj::CAMPFIRE:
+		if(const auto * fire = dynamic_cast<const CRewardableObject *>(&object))
+			return rewardableValue(hero, *fire, cost);
 		return saturate(500LL * gold(1) + 5LL * state.prices.average);
 	case Obj::FLOTSAM:
 		return gold(175) + resource(EGameResID::WOOD, 5);
@@ -663,6 +751,15 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		if(visited(true))
 			return 0;
 		const int level = values.levelValue(hero);
+		const auto * tree = dynamic_cast<const CRewardableObject *>(&object);
+		if(tree && tree->wasScouted(state.player) && !tree->configuration.info.empty())
+		{
+			// the price is known after a visit: free, gold or gems
+			ResourceSet price;
+			for(int r = 0; r < 7; ++r)
+				price[GameResID(r)] = std::max(0, -tree->configuration.info.front().reward.resources[GameResID(r)]);
+			return state.self().resources.canAfford(price) ? level - values.resourceValue(price) : 0;
+		}
 		return level - std::min((gold(2000) + resource(EGameResID::GEMS, 10)) / 3, level * 2 / 3);
 	}
 	case Obj::SCHOOL_OF_WAR:
@@ -683,6 +780,14 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		const bool spring = object.ID == Obj::MAGIC_SPRING;
 		if(visited(true))
 			return 0;
+		// a long detour is not worth it while he is heading elsewhere
+		const int3 target = state.memory(&hero).target;
+		if(cost > 300 && target.x >= 0)
+		{
+			const auto at = state.game().getVisitableObjs(target);
+			if(at.empty() || (at.back()->ID != Obj::MAGIC_WELL && at.back()->ID != Obj::MAGIC_SPRING))
+				return 0;
+		}
 		return values.manaValue(hero, hero.manaLimit() * (spring ? 2 : 1));
 	}
 	case Obj::STABLES:
@@ -691,7 +796,16 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		if(!visited(true))
 		{
 			const int granted = 400 * (8 - state.cb->getCalendar().getDayOfWeek()) / 2;
-			value += movementRule(hero, granted, cost);
+			if(cost < granted)
+			{
+				cost = 0;
+				value += 10000;
+			}
+			else
+			{
+				cost -= granted;
+				value += 50;
+			}
 		}
 		return saturate(value);
 	}
@@ -704,8 +818,11 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 		for(const auto & artifact : market.availableItemsIds(EMarketMode::RESOURCE_ARTIFACT))
 		{
 			const CArtifact * definition = artifact.as<ArtifactID>().toArtifact();
-			if(definition && state.self().resources[EGameResID::GOLD] >= static_cast<int>(definition->getPrice()))
-				value += std::max(0, values.relicValue(*definition) - gold(static_cast<int>(definition->getPrice())));
+			if(!definition)
+				continue;
+			const int price = static_cast<int>(definition->getPrice() / artifactMarketEfficiency(5));
+			if(state.self().resources[EGameResID::GOLD] >= price)
+				value += std::max(0, values.relicValue(*definition) - gold(price));
 		}
 		return saturate(value);
 	}
@@ -745,7 +862,9 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 	case Obj::OBELISK:
 	{
 		const auto & obelisk = static_cast<const CGObelisk &>(object);
-		if(obelisk.wasVisited(state.player) || state.cb->getMapHeader() == nullptr)
+		// nothing to learn without a buried Grail or once the guess is right
+		const int3 grail = state.game().getMap().grailPos;
+		if(obelisk.wasVisited(state.player) || !state.cb->isInTheMap(grail) || (state.grailGuess && *state.grailGuess == grail))
 			return 0;
 		const int count = std::max<int>(1, state.game().getMap().obeliskCount);
 		return values.relicValue(*ArtifactID(ArtifactID::GRAIL).toArtifact()) / count;
@@ -764,8 +883,10 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 			return 0;
 		int unused = cost;
 		const int reward = rewardValue(hero, rewardable->configuration.info.front().reward, unused);
+		if(!object.wasVisited(state.player))
+			return std::max(20, reward);
 		if(!hero.getOwner().isValidPlayer() || !quest->checkQuest(&hero))
-			return object.wasVisited(state.player) ? 0 : std::max(20, reward);
+			return 0;
 		long long price = 0;
 		for(const ArtifactID & artifact : quest->mission.artifacts)
 			price += values.relicValue(*artifact.toArtifact());
@@ -787,6 +908,60 @@ int Objects::visitWorth(const CGHeroInstance & hero, const CGObjectInstance & ob
 			lostHealth += static_cast<long long>(lost) * stack->getMaxHealth();
 		}
 		return saturate(values.experience(hero, lostHealth) - lostValue * (Values::skillSum(hero) + 40) / 40);
+	}
+	case Obj::FOUNTAIN_OF_FORTUNE:
+	case Obj::IDOL_OF_FORTUNE:
+		// the original forgets to scale the share of the army value, so these are never sought
+		return 0;
+	case Obj::CLOVER_FIELD:
+	{
+		if(visited(true) || cost > hero.movementPointsRemaining() || cost + 200 < hero.movementPointsRemaining())
+			return 0;
+		cost = hero.movementPointsRemaining();
+		return values.luckValue(hero, 2);
+	}
+	case Obj::UNIVERSITY:
+	{
+		const auto * university = dynamic_cast<const IMarket *>(&object);
+		if(!university || state.self().resources[EGameResID::GOLD] < 2000 || static_cast<int>(hero.secSkills.size()) >= 8)
+			return 0;
+		const SkillHero data = values.skillHero(hero);
+		long long value = 0;
+		for(const auto & item : university->availableItemsIds(EMarketMode::RESOURCE_SKILL))
+		{
+			const SecondarySkill skill = item.as<SecondarySkill>();
+			if(skill.hasValue() && skill.getNum() < SKILL_COUNT && hero.getSecSkillLevel(skill) == 0 && data.learnable[skill.getNum()]
+				&& wantsSkill(static_cast<Skill>(skill.getNum()), data))
+				value += values.secondarySkillValue(hero, skill);
+		}
+		return saturate(value);
+	}
+	case Obj::PYRAMID:
+	{
+		const auto * pyramid = dynamic_cast<const CRewardableObject *>(&object);
+		if(!pyramid || (pyramid->wasScouted(state.player) && pyramid->wasVisited(state.player)) || pyramid->configuration.info.empty())
+			return 0;
+		const auto & guards = pyramid->configuration.info.front().reward.guards;
+		const int fight = guardsValue(hero, guards);
+		if(fight <= LETHAL_CUTOFF)
+			return fight;
+		long long sum = 0;
+		int count = 0;
+		if(hero.getSecSkillLevel(SecondarySkill::WISDOM) >= 3)
+			for(const auto & spell : LIBRARY->spellh->getObjects())
+				if(spell && spell->getLevel() == 5 && state.game().isAllowed(spell->getId()))
+				{
+					sum += values.learningValue(hero, spell->getId());
+					++count;
+				}
+		return saturate(fight + (count > 0 ? sum / count : 0));
+	}
+	case Obj::WITCH_HUT:
+	{
+		const auto * hut = dynamic_cast<const CRewardableObject *>(&object);
+		if(hut && !hut->wasScouted(state.player))
+			return values.levelValue(hero);
+		break;
 	}
 	case Obj::ALTAR_OF_SACRIFICE:
 	case Obj::CARTOGRAPHER:

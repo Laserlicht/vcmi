@@ -41,6 +41,7 @@ namespace
 {
 constexpr int HERO_PRICE = 2500;
 constexpr int BOUNTY = 5000000;
+constexpr int UNIVERSITY_FEE = 2000;
 constexpr int BOOK_PRICE = 500;
 constexpr int ENEMY_REACH = 800;
 
@@ -228,7 +229,7 @@ void Kingdom::updateAverageArtifact()
 
 // ---- trading ----------------------------------------------------------------------------------
 
-bool Kingdom::tradeFor(const Resources & cost, int units)
+bool Kingdom::tradeFor(const Resources & cost, int units, bool dryRun)
 {
 	const CGTownInstance * market = nullptr;
 	for(const auto * town : state.myTowns())
@@ -246,7 +247,8 @@ bool Kingdom::tradeFor(const Resources & cost, int units)
 		for(int r = 0; r < 7; ++r)
 			in.supply[r] = in.stock[r] + 2 * income[r];
 		// what is not spare for demand is not traded away
-		in.demand = cost;
+		int couldTrade = 0;
+		in.demand = demandOf(state.self(), couldTrade);
 		in.markets = markets;
 		in.rate = [&](int give, int get, int)
 		{
@@ -267,6 +269,8 @@ bool Kingdom::tradeFor(const Resources & cost, int units)
 	};
 
 	std::vector<Trade> trades = plan(marketCount(true));
+	if(dryRun)
+		return !trades.empty();
 	if(trades.empty())
 		return false;
 
@@ -525,7 +529,20 @@ void Kingdom::buySpecials(const CGTownInstance & town, const CGHeroInstance & he
 	for(const BuildingID building : {BuildingID(BuildingID::SPECIAL_1), BuildingID(BuildingID::SPECIAL_2), BuildingID(BuildingID::SPECIAL_3), BuildingID(BuildingID::SPECIAL_4)})
 	{
 		const auto it = town.getTown()->buildings.find(building);
-		if(it == town.getTown()->buildings.end() || town.hasBuilt(building) || it->second->rewardableObjectInfo.getParameters().isNull())
+		if(it == town.getTown()->buildings.end() || town.hasBuilt(building))
+			continue;
+		if(it->second->marketModes.count(EMarketMode::RESOURCE_SKILL))
+		{
+			const bool useful = std::any_of(it->second->marketOffer.begin(), it->second->marketOffer.end(), [&](const TradeItemBuy & item)
+			{
+				const SecondarySkill skill = item.as<SecondarySkill>();
+				return skill.hasValue() && values.secondarySkillValue(hero, skill) > 0;
+			});
+			if(useful)
+				payAndBuild(town, building);
+			continue;
+		}
+		if(it->second->rewardableObjectInfo.getParameters().isNull())
 			continue;
 		// buildings that reward a visiting hero are worth what they give him
 		const auto & parameters = it->second->rewardableObjectInfo.getParameters();
@@ -538,7 +555,7 @@ void Kingdom::buySpecials(const CGTownInstance & town, const CGHeroInstance & he
 				worthToHero += memory.powerValue;
 			if(!reward["heroExperience"].isNull())
 				worthToHero += values.experience(hero, reward["heroExperience"].Integer());
-			if(!reward["heroLevel"].isNull())
+			if(!reward["heroLevel"].isNull() || !reward["primary"]["attack"].isNull() || !reward["primary"]["defence"].isNull())
 				worthToHero += values.levelValue(hero);
 		}
 		if(worthToHero > values.resourceValue(it->second->resources))
@@ -581,65 +598,77 @@ void Kingdom::buyArtifacts(const CGTownInstance & town, const CGHeroInstance & h
 		ArtifactID best = ArtifactID::NONE;
 		long long bestNet = 0;
 		int bestPrice = 0;
+		GameResID bestResource = GameResID(EGameResID::GOLD);
 		for(const ArtifactID & artifact : offered())
 		{
 			const int price = static_cast<int>(artifact.toArtifact()->getPrice() / efficiency);
-			const long long net = static_cast<long long>(values.relicValue(*artifact.toArtifact())) - values.goldValue(price);
-			if(net > bestNet && state.self().resources[EGameResID::GOLD] >= price)
+			// gold, unless twice the price in another resource in stock is worth no more
+			GameResID payment = GameResID(EGameResID::GOLD);
+			int amount = price;
+			long long paid = values.goldValue(price);
+			for(int r = 0; r < GOLD; ++r)
+			{
+				const int units = 2 * price / MARKET_WEIGHT[r];
+				if(state.self().resources[GameResID(r)] >= units && values.resource(GameResID(r), units) <= paid)
+				{
+					payment = GameResID(r);
+					amount = units;
+					paid = values.resource(GameResID(r), units);
+				}
+			}
+			if(state.self().resources[payment] < amount)
+				continue;
+			const long long net = values.relicValue(*artifact.toArtifact()) - paid;
+			if(net > bestNet)
 			{
 				best = artifact;
 				bestNet = net;
-				bestPrice = price;
+				bestPrice = amount;
+				bestResource = payment;
 			}
 		}
 		if(best == ArtifactID::NONE)
 			break;
-		state.cb->trade(town.id, EMarketMode::RESOURCE_ARTIFACT, GameResID(GOLD), best, bestPrice, &hero);
+		int rate = 0;
+		int batch = 0;
+		town.getOffer(bestResource.getNum(), best.getNum(), rate, batch, EMarketMode::RESOURCE_ARTIFACT);
+		// the server charges its own rate
+		bestPrice = rate;
+		if(state.self().resources[bestResource] < bestPrice)
+			break;
+		state.cb->trade(town.id, EMarketMode::RESOURCE_ARTIFACT, bestResource, best, bestPrice, &hero);
 		afterAction();
 	}
 	equip(hero);
 }
 
+namespace
+{
+std::vector<int> carried(const CGHeroInstance & hero)
+{
+	std::vector<int> result;
+	for(const auto & [position, slot] : hero.artifactsWorn)
+		if(slot.getArt())
+			result.push_back(slot.getArt()->getId().getNum());
+	for(const auto & slot : hero.artifactsInBackpack)
+		result.push_back(slot.getArt()->getId().getNum());
+	std::sort(result.begin(), result.end());
+	return result;
+}
+}
+
+void Kingdom::leaveEquipment(const CGHeroInstance & hero)
+{
+	state.memory(&hero).equipped = carried(hero);
+}
+
 void Kingdom::equip(const CGHeroInstance & hero)
 {
-	// from the last backpack item to the first, into the slot that gains most (12.6)
-	for(int index = static_cast<int>(hero.artifactsInBackpack.size()) - 1; index >= 0; --index)
-	{
-		if(index >= static_cast<int>(hero.artifactsInBackpack.size()))
-			continue;
-		const ArtifactPosition from(ArtifactPosition::BACKPACK_START + index);
-		const CArtifactInstance * item = hero.getArt(from);
-		if(!item)
-			continue;
-		const CArtifact & artifact = *item->getType();
-		const auto possible = artifact.getPossibleSlots().find(ArtBearer::HERO);
-		if(possible == artifact.getPossibleSlots().end())
-			continue;
-
-		int best = 0;
-		ArtifactPosition target = ArtifactPosition::PRE_FIRST;
-		for(const ArtifactPosition & slot : possible->second)
-		{
-			if(slot == ArtifactPosition::MISC5 || !artifact.canBePutAt(&hero, slot, true))
-				continue;
-			const CArtifactInstance * present = hero.getArt(slot);
-			int gain = artifactWorth(artifact, hero, state.self(), false, false);
-			if(present)
-				gain -= artifactWorth(*present->getType(), hero, state.self(), true, false);
-			if(gain > best)
-			{
-				best = gain;
-				target = slot;
-			}
-			if(!present)
-				break;
-		}
-		if(target != ArtifactPosition::PRE_FIRST)
-		{
-			state.cb->swapArtifacts(ArtifactLocation(hero.id, from), ArtifactLocation(hero.id, target));
-			afterAction();
-		}
-	}
+	// trying the items out takes requests, so only after the artifacts of the hero changed
+	if(state.memory(&hero).equipped == carried(hero))
+		return;
+	equipment.equip(hero);
+	leaveEquipment(hero);
 }
 
 void Kingdom::buyWarMachines(const CGTownInstance & town, const CGHeroInstance & hero)
@@ -669,7 +698,13 @@ void Kingdom::buyWarMachines(const CGTownInstance & town, const CGHeroInstance &
 
 void Kingdom::recruitInTown(const CGTownInstance & town, const CGHeroInstance * hero)
 {
-	const CArmedInstance & destination = *town.getUpperArmy();
+	// the visitor first takes over troops of the garrison, then recruits into his own army
+	if(const CGHeroInstance * guard = town.getGarrisonHero(); guard && guard != hero)
+		exchangeArmies(*hero, *guard, std::max(0, Values::skillSum(*hero) - Values::skillSum(*guard)));
+	else if(!guard)
+		exchangeArmies(*hero, town, 40);
+
+	const CArmedInstance & destination = *hero;
 	recruitAt(town, destination, hero, -1, true);
 
 	if(town.built >= 1 || (state.difficulty() == 0 && !state.alliedWithHuman()))
@@ -708,6 +743,17 @@ void Kingdom::visitTown(const CGHeroInstance & hero, const CGTownInstance & town
 	if(hero.hasArt(ArtifactID::GRAIL) && !town.hasBuilt(BuildingID::GRAIL))
 		build(town, BuildingID::GRAIL);
 
+	// a hero who has to hold an objective town stays and takes the troops
+	const bool guards = moves && guardsObjective(state, hero, town);
+	if(guards)
+	{
+		state.memory(&hero).asleep = true;
+		if(const CGHeroInstance * guard = town.getGarrisonHero(); guard && guard != &hero)
+			exchangeArmies(hero, *guard, std::max(0, Values::skillSum(hero) - Values::skillSum(*guard)));
+		else if(!guard)
+			exchangeArmies(hero, town, 40);
+	}
+
 	if(moves)
 	{
 		recruitInTown(town, &hero);
@@ -730,12 +776,27 @@ void Kingdom::visitTown(const CGHeroInstance & hero, const CGTownInstance & town
 	{
 		if(const CGHeroInstance * guard = town.getGarrisonHero(); guard && guard != &hero)
 		{
-			const int lead = Values::skillSum(hero) - Values::skillSum(*guard);
-			exchangeArmies(hero, *guard, std::max(0, lead));
+			equipment.swapArtifacts(*guard, hero);
+			equipment.swapArtifacts(hero, *guard);
 		}
-		else
-			exchangeArmies(hero, town, 40);
 		buyWarMachines(town, hero);
+	}
+	study(town, hero);
+}
+
+void Kingdom::study(const CGTownInstance & town, const CGHeroInstance & hero)
+{
+	const auto university = town.getTown()->buildings.find(BuildingID::SPECIAL_2);
+	if(university == town.getTown()->buildings.end() || !university->second->marketModes.count(EMarketMode::RESOURCE_SKILL) || !town.hasBuilt(BuildingID::SPECIAL_2))
+		return;
+	for(const auto & item : town.availableItemsIds(EMarketMode::RESOURCE_SKILL))
+	{
+		const SecondarySkill skill = item.as<SecondarySkill>();
+		if(!skill.hasValue() || state.self().resources[EGameResID::GOLD] < UNIVERSITY_FEE || !hero.canLearnSkill(skill)
+			|| hero.getSecSkillLevel(skill) > 0 || values.secondarySkillValue(hero, skill) <= 0)
+			continue;
+		state.cb->trade(town.id, EMarketMode::RESOURCE_SKILL, GameResID(EGameResID::GOLD), skill, 1, &hero);
+		afterAction();
 	}
 }
 
@@ -861,12 +922,16 @@ long long Kingdom::buildingValue(const CGTownInstance & town, const CBuilding & 
 	}
 
 	// a victory condition may name a fort or hall level
+	const bool hall = id == BuildingID::TOWN_HALL || id == BuildingID::CITY_HALL || id == BuildingID::CAPITOL || id == BuildingID::VILLAGE_HALL;
 	bool wanted = false;
 	for(const auto & event : state.cb->getMapHeader()->triggeredEvents)
 		if(event.effect.type == EventEffect::VICTORY)
 			event.trigger.test([&](const EventCondition & condition)
 			{
-				if(condition.condition == EventCondition::HAVE_BUILDING && condition.objectType.as<BuildingID>().getNum() >= id.getNum())
+				if(condition.condition != EventCondition::HAVE_BUILDING)
+					return false;
+				const int named = condition.objectType.as<BuildingID>().getNum();
+				if(hall ? id.getNum() >= named : id.getNum() <= named)
 					wanted = true;
 				return false;
 			});
@@ -906,14 +971,17 @@ long long Kingdom::buildingValue(const CGTownInstance & town, const CBuilding & 
 	default:
 		break;
 	}
-	if(!building.fortifications.wallsHealth && id.getNum() >= BuildingID::SPECIAL_1)
+	if(id != BuildingID::GRAIL)
 	{
-		const std::string key = building.getJsonKey();
-		if(key.find("lookoutTower") != std::string::npos)
+		const auto gives = [&building](BonusType type)
+		{
+			return std::any_of(building.buildingBonuses.begin(), building.buildingBonuses.end(), [type](const auto & bonus) { return bonus->type == type; });
+		};
+		if(gives(BonusType::SIGHT_RADIUS))
 			return 100;
-		if(key.find("escapeTunnel") != std::string::npos)
+		if(gives(BonusType::BATTLE_CAN_FLEE))
 			return threatened && town.getGarrisonHero() ? 5000 : 0;
-		if(key.find("necromancyAmplifier") != std::string::npos)
+		if(gives(BonusType::UNDEAD_RAISE_PERCENTAGE))
 		{
 			long long necromancers = 0;
 			for(const auto * hero : state.myHeroes())
@@ -921,9 +989,10 @@ long long Kingdom::buildingValue(const CGTownInstance & town, const CBuilding & 
 					++necromancers;
 			return 1000 * necromancers;
 		}
-		if(key.find("coverOfDarkness") != std::string::npos)
+		if(gives(BonusType::DARKNESS))
 			return 10;
-		if(key.find("bloodObelisk") != std::string::npos || key.find("glyphsOfFear") != std::string::npos)
+		// Blood Obelisk and Glyphs of Fear
+		if(town.getFactionID() == FactionID::FORTRESS && gives(BonusType::PRIMARY_SKILL))
 			return threatened ? Values::worth(*town.getUpperArmy()) / 20 : 0;
 	}
 	return 0;
@@ -995,11 +1064,10 @@ void Kingdom::buyBuildings()
 				}
 				const Resources income = dailyIncome();
 				const Resources have = stock();
-				bool obtainable = true;
+				bool unproduced = false;
 				for(int r = 0; r < 7; ++r)
-					if(cost[r] > have[r] && income[r] <= 0 && marketCount(true) <= 0)
-						obtainable = false;
-				if(!obtainable)
+					unproduced = unproduced || (cost[r] > have[r] && income[r] <= 0);
+				if(unproduced && !tradeFor(cost, 1, true))
 					continue;
 
 				// the multiplication of the original is done in 32 bits and wraps
@@ -1021,7 +1089,8 @@ void Kingdom::buyBuildings()
 			break;
 
 		const Resources cost = toResources(best.town->getTown()->buildings.at(best.building)->resources);
-		if(tradeFor(cost, 1))
+		// a marketplace built for the trade may have used up the day of this town
+		if(tradeFor(cost, 1) && best.town->built >= 1)
 			break;
 
 		const bool needsNoReserve = best.building == BuildingID::VILLAGE_HALL || best.building == BuildingID::TOWN_HALL
@@ -1118,6 +1187,20 @@ long long Kingdom::expedition(const CGTownInstance & town, const CGHeroInstance 
 
 	long long sum = 0;
 	int friends = 0;
+	long long meeting = 0;
+	std::map<int, long long> accounts;
+	const auto account = [&](int guard) -> long long *
+	{
+		const auto found = accounts.find(guard);
+		if(found != accounts.end())
+			return &found->second;
+		const auto * object = state.game().getObjInstance(ObjectInstanceID(guard));
+		if(!object || !routes.reached(object->visitablePos()))
+			return nullptr;
+		return &(accounts[guard] = routes.node(object->visitablePos()).barrier);
+	};
+
+	std::vector<const CGHeroInstance *> met;
 	for(const int3 & tile : routes.discovered())
 	{
 		const auto visitable = state.game().getVisitableObjs(tile);
@@ -1126,17 +1209,43 @@ long long Kingdom::expedition(const CGTownInstance & town, const CGHeroInstance 
 		const CGObjectInstance * object = visitable.back();
 		if(object->ID == Obj::HERO && object->getOwner() == state.player)
 		{
-			++friends;
+			met.push_back(static_cast<const CGHeroInstance *>(object));
 			continue;
 		}
 		if(object == &town)
 			continue;
 		int cost = 10000;
 		const int value = objects.visitWorth(candidate, *object, cost);
-		if(value > 0)
+		if(value <= 0)
+			continue;
+		const RouteNode & node = routes.node(tile);
+		if(node.barrier >= 0)
 			sum += value;
+		else if(long long * owed = account(node.paidGuard.getNum()))
+			*owed += value;
 	}
-	return sum / (1 + friends);
+
+	for(const auto * other : state.myHeroes())
+	{
+		const int3 tile = other->visitablePos();
+		if(tile.z != town.visitablePos().z || !routes.reached(tile) || tile == town.visitablePos())
+			continue;
+		++friends;
+		const RouteNode & node = routes.node(tile);
+		long long value = node.barrier;
+		if(std::find(met.begin(), met.end(), other) != met.end())
+		{
+			int cost = 10000;
+			value = objects.visitWorth(candidate, *other, cost);
+		}
+		if(node.barrier < 0)
+			if(const long long * owed = account(node.paidGuard.getNum()))
+				value += std::min<long long>(0, *owed);
+		meeting = std::max(meeting, value);
+	}
+	for(const auto & [guard, value] : accounts)
+		sum += std::max<long long>(0, value);
+	return (sum + meeting) / (1 + friends);
 }
 
 void Kingdom::hireHero()

@@ -10,8 +10,6 @@
 #include "StdInc.h"
 #include "ClassicAdventureAI.h"
 
-#include "../ArtifactReader.h"
-
 #include "../../../../lib/CPlayerState.h"
 #include "../../../../lib/CRandomGenerator.h"
 #include "../../../../lib/CStack.h"
@@ -47,68 +45,8 @@ namespace classicai
 namespace
 {
 constexpr int HERO_LIMIT = 8;
+constexpr std::chrono::milliseconds DIALOG_GRACE(3);
 
-/// swapArtifacts of the specification 12.6: an item moves if the taker gains more than the giver loses
-void exchangeArtifacts(CCallback & cb, const PlayerState & player, const CGHeroInstance & giver, const CGHeroInstance & taker)
-{
-	std::vector<ArtifactPosition> offered;
-	for(const auto & [position, slot] : giver.artifactsWorn)
-		if(!slot.locked && ArtifactUtils::isSlotEquipment(position) && position != ArtifactPosition::SPELLBOOK
-			&& position != ArtifactPosition::MACH4 && position != ArtifactPosition::MISC5)
-			offered.push_back(position);
-
-	for(const ArtifactPosition & position : offered)
-	{
-		const CArtifactInstance * item = giver.getArt(position);
-		if(!item || taker.artifactsInBackpack.size() >= 64)
-			continue;
-		const CArtifact & artifact = *item->getType();
-		const auto possible = artifact.getPossibleSlots().find(ArtBearer::HERO);
-		if(possible == artifact.getPossibleSlots().end())
-			continue;
-
-		const int loss = artifactWorth(artifact, giver, player, true, false);
-		int best = loss;
-		ArtifactPosition target = ArtifactPosition::PRE_FIRST;
-		bool returns = false;
-		for(const ArtifactPosition & slot : possible->second)
-		{
-			if(slot == ArtifactPosition::MISC5 || !artifact.canBePutAt(&taker, slot, true))
-				continue;
-			const CArtifactInstance * present = taker.getArt(slot);
-			int gain = artifactWorth(artifact, taker, player, false, false);
-			bool back = false;
-			if(present)
-			{
-				gain -= artifactWorth(*present->getType(), taker, player, true, false);
-				const int value = artifactWorth(*present->getType(), giver, player, false, false);
-				back = value > 0 && present->getType()->canBePutAt(&giver, position, true);
-				if(back)
-					gain += value;
-			}
-			if(gain > best)
-			{
-				best = gain;
-				target = slot;
-				returns = back;
-			}
-			if(!present)
-				break;
-		}
-		if(target == ArtifactPosition::PRE_FIRST)
-			continue;
-
-		const CArtifactInstance * displaced = taker.getArt(target);
-		const ArtifactInstanceID displacedId = displaced ? displaced->getId() : ArtifactInstanceID();
-		cb.swapArtifacts(ArtifactLocation(giver.id, position), ArtifactLocation(taker.id, target));
-		if(returns)
-		{
-			const ArtifactPosition stored = taker.getArtPos(taker.getArtByInstanceId(displacedId));
-			if(stored != ArtifactPosition::PRE_FIRST)
-				cb.swapArtifacts(ArtifactLocation(taker.id, stored), ArtifactLocation(giver.id, position));
-		}
-	}
-}
 }
 
 ClassicAdventureAI::ClassicAdventureAI()
@@ -143,8 +81,6 @@ void ClassicAdventureAI::initGameInterface(std::shared_ptr<Environment> ENV, std
 	kingdom = std::make_unique<Kingdom>(state, *values, *objects, wait);
 	explorer = std::make_unique<Explorer>(state, *values, *objects, *kingdom, wait);
 
-	// one personality out of three explores further
-	state.explorer = state.random->range(1, 3) == 3;
 	answerThread = std::thread([this]() { answerLoop(); });
 }
 
@@ -168,8 +104,17 @@ void ClassicAdventureAI::answer(QuestionID question, std::function<int()> decide
 	std::unique_lock lock(mutex);
 	if(question == QuestionID(-1))
 		return;
+	eventful = true;
 	++openQuestions;
 	questions.emplace_back(question, std::move(decide));
+	changed.notify_all();
+}
+
+void ClassicAdventureAI::later(std::function<void()> task)
+{
+	std::unique_lock lock(mutex);
+	++openQuestions;
+	questions.emplace_back(QuestionID(-1), [task = std::move(task)]() { task(); return 0; });
 	changed.notify_all();
 }
 
@@ -191,7 +136,8 @@ void ClassicAdventureAI::answerLoop()
 			try
 			{
 				const int choice = next.second();
-				state.cb->selectionMade(choice, next.first);
+				if(next.first != QuestionID(-1))
+					state.cb->selectionMade(choice, next.first);
 			}
 			catch(const Interrupted &)
 			{
@@ -232,22 +178,24 @@ void ClassicAdventureAI::settle()
 		return;
 	auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
 	// a level up of the last battle or visit reaches the client a moment after it, so wait for that dialog too
-	for(int attempt = 0; attempt < 200; ++attempt)
+	for(int attempt = 0; attempt < 400; ++attempt)
 	{
 		{
 			std::unique_lock lock(mutex);
 			changed.wait(lock, [this]() { return stopping || (openQuestions == 0 && !inBattle); });
-			if(stopping)
-				throw Interrupted();
 		}
-		if(!levelUpPending())
-		{
-			std::unique_lock lock(mutex);
-			if(openQuestions == 0 && !inBattle)
-				return;
-			continue;
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		const bool levelUp = levelUpPending();
+		std::unique_lock lock(mutex);
+		// after a visit, a battle or an answer another dialog may arrive once the request is already done
+		const bool mayFollow = eventful;
+		eventful = false;
+		const bool disturbed = mayFollow && changed.wait_for(lock, DIALOG_GRACE, [this]() { return stopping || openQuestions > 0 || inBattle; });
+		if(stopping)
+			throw Interrupted();
+		if(!disturbed && !levelUp && openQuestions == 0 && !inBattle)
+			return;
+		if(levelUp)
+			changed.wait_for(lock, DIALOG_GRACE);
 	}
 }
 
@@ -388,6 +336,20 @@ void ClassicAdventureAI::movementPhase()
 }
 
 // ---- dialogs ----------------------------------------------------------------------------------
+
+void ClassicAdventureAI::askToAssembleArtifact(const ArtifactLocation & location)
+{
+	// a newly received part that completes a combination is assembled without weighing it
+	if(kingdom->artifacts().trying())
+		return;
+	const ObjectInstanceID holder = location.artHolder;
+	const ArtifactPosition slot = location.slot;
+	later([this, holder, slot]()
+	{
+		if(const auto * hero = state.owns(holder) ? state.game().getHero(holder) : nullptr)
+			kingdom->artifacts().assemble(*hero, slot);
+	});
+}
 
 void ClassicAdventureAI::heroGotLevel(const CGHeroInstance * hero, PrimarySkill, const std::vector<SecondarySkill> & skills, bool, QuestionID questionID)
 {
@@ -621,8 +583,8 @@ void ClassicAdventureAI::heroExchangeStarted(ObjectInstanceID hero1, ObjectInsta
 		const CGHeroInstance & strong = firstLeads ? *first : *second;
 		const CGHeroInstance & weak = firstLeads ? *second : *first;
 		kingdom->exchangeArmies(strong, weak, Values::skillSum(strong) - Values::skillSum(weak));
-		exchangeArtifacts(*state.cb, state.self(), weak, strong);
-		exchangeArtifacts(*state.cb, state.self(), strong, weak);
+		kingdom->artifacts().swapArtifacts(weak, strong);
+		kingdom->artifacts().swapArtifacts(strong, weak);
 		return 0;
 	});
 }
@@ -631,6 +593,10 @@ void ClassicAdventureAI::heroVisit(const CGHeroInstance * hero, const CGObjectIn
 {
 	if(start)
 	{
+		{
+			std::unique_lock lock(mutex);
+			eventful = true;
+		}
 		visited = visitedObj;
 		visitor = hero->id;
 	}
@@ -648,6 +614,7 @@ void ClassicAdventureAI::battleStart(const BattleID & battleID, const CCreatureS
 	{
 		std::unique_lock lock(mutex);
 		inBattle = true;
+		eventful = true;
 	}
 	CAdventureAI::battleStart(battleID, army1, army2, tile, hero1, hero2, side, replayAllowed);
 }

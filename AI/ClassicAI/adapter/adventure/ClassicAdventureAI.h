@@ -47,6 +47,7 @@ public:
 	void showTavernWindow(const CGObjectInstance * object, const CGHeroInstance * visitor, QuestionID questionID) override;
 	void showHillFortWindow(const CGObjectInstance * object, const CGHeroInstance * visitor) override;
 	void heroExchangeStarted(ObjectInstanceID hero1, ObjectInstanceID hero2, QuestionID questionID) override;
+	void askToAssembleArtifact(const ArtifactLocation & location) override;
 	void heroVisit(const CGHeroInstance * visitor, const CGObjectInstance * visitedObj, bool start) override;
 	std::optional<BattleAction> makeSurrenderRetreatDecision(const BattleID & battleID, const BattleStateInfoForRetreat & battleState) override;
 
@@ -70,6 +71,7 @@ private:
 	std::deque<std::pair<QuestionID, std::function<int()>>> questions;
 	int openQuestions = 0;
 	bool inBattle = false;
+	bool eventful = false; ///< something happened that further dialogs may follow
 	bool stopping = false;
 	std::thread turnThread;
 	std::thread answerThread;
@@ -78,6 +80,8 @@ private:
 
 	/// Answers are computed and sent by a thread of their own, the turn may be waiting for them
 	void answer(QuestionID question, std::function<int()> decide);
+	/// Work for the answering thread that no question belongs to
+	void later(std::function<void()> task);
 	void answerLoop();
 	/// Waits until no dialog is open and no battle runs; the turn thread releases the game state meanwhile
 	void settle();

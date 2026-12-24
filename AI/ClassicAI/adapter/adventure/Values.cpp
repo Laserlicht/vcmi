@@ -140,6 +140,32 @@ std::vector<const CGTownInstance *> AiState::myTowns() const
 	return self().getTowns();
 }
 
+bool guardsObjective(const AiState & state, const CGHeroInstance & hero, const CGTownInstance & town)
+{
+	if(state.difficulty() == 0 || state.myHeroes().size() < 2 || (state.threats.count(town.id) && state.threats.at(town.id) > 0))
+		return false;
+
+	bool named = false;
+	for(const auto & event : state.cb->getMapHeader()->triggeredEvents)
+		if(event.effect.type == EventEffect::VICTORY)
+			event.trigger.test([&](const EventCondition & condition)
+			{
+				if(condition.condition == EventCondition::CONTROL && (condition.objectID == town.id || condition.position == town.anchorPos()))
+					named = true;
+				return false;
+			});
+	if(!named)
+		return false;
+
+	const int skill = Values::skillSum(hero);
+	const CGHeroInstance * strongest = nullptr;
+	for(const auto * other : state.myHeroes())
+		if(!strongest || Values::skillSum(*other) >= Values::skillSum(*strongest))
+			strongest = other;
+	const CGHeroInstance * guard = town.getGarrisonHero();
+	return strongest != &hero && (!guard || guard == &hero || Values::skillSum(*guard) < skill);
+}
+
 bool AiState::owns(ObjectInstanceID hero) const
 {
 	const auto heroes = myHeroes();
@@ -389,6 +415,8 @@ int Values::plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, i
 	input.duration = duration;
 	input.casts = cost > 0 ? mana / cost : 1000;
 	input.army = static_cast<int>(std::min<long long>(worth(hero), 100000000));
+	// Sorcery, specialties and orbs as the game applies them
+	input.damageFactor = static_cast<double>(hero.getSpellBonus(&spell, 1000, nullptr)) / 1000;
 
 	std::vector<int> stacks;
 	for(const auto & [slot, stack] : hero.Slots())

@@ -2,6 +2,7 @@
 set(classicAICore_SRCS
 		core/kingdom/Army.cpp
 		core/kingdom/Economy.cpp
+		core/kingdom/Grail.cpp
 		core/kingdom/SkillValue.cpp
 		core/kingdom/Targeting.cpp
 		core/ArtifactValue.cpp
@@ -21,6 +22,7 @@ set(classicAICore_SRCS
 set(classicAICore_HEADERS
 		core/kingdom/Army.h
 		core/kingdom/Economy.h
+		core/kingdom/Grail.h
 		core/kingdom/SkillValue.h
 		core/kingdom/Targeting.h
 		core/ArtifactValue.h
@@ -47,9 +49,11 @@ set(classicAI_SRCS
 		adapter/SpellReader.cpp
 		adapter/adventure/Routes.cpp
 		adapter/adventure/ClassicAdventureAI.cpp
+		adapter/adventure/Equipment.cpp
 		adapter/adventure/Explorer.cpp
 		adapter/adventure/Kingdom.cpp
 		adapter/adventure/Objects.cpp
+		adapter/adventure/Puzzle.cpp
 		adapter/adventure/Recruiting.cpp
 		adapter/adventure/Values.cpp
 )
@@ -64,9 +68,11 @@ set(classicAI_HEADERS
 		adapter/adventure/AiState.h
 		adapter/adventure/Routes.h
 		adapter/adventure/ClassicAdventureAI.h
+		adapter/adventure/Equipment.h
 		adapter/adventure/Explorer.h
 		adapter/adventure/Kingdom.h
 		adapter/adventure/Objects.h
+		adapter/adventure/Puzzle.h
 		adapter/adventure/Recruiting.h
 		adapter/adventure/Values.h
 )

@@ -38,11 +38,16 @@ enum class TravelSpell
 	TOWN_PORTAL
 };
 /// What an adventure spell does, by the effect its configuration gives it
+struct AiState;
+/// Whether the hero has to stay in this town as the guard of an objective (specification 7.5)
+bool guardsObjective(const AiState & state, const CGHeroInstance & hero, const CGTownInstance & town);
+
 TravelSpell travelSpell(const CSpell & spell);
 
 /// What is kept about a hero between decisions
 struct HeroMemory
 {
+	std::vector<int> equipped; ///< artifacts at the last equipping
 	int3 target{-1, -1, -1};
 	int targetDistance = 0;
 	bool critical = false;
@@ -67,7 +72,7 @@ struct AiState
 	Resources reserve{};
 	Prices prices;
 	bool exploring = false;
-	bool explorer = false; ///< personality with more movement
+ ///< personality with more movement
 	int averageArtifact = 0;
 	int hutValue = 0;
 	std::optional<int3> grailGuess;

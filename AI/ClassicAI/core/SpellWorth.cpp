@@ -49,7 +49,7 @@ constexpr int ROUNDS_PER_STACK = 7;
 
 int damageWorth(const SpellWorthInput & in, int casts)
 {
-	const double damage = static_cast<double>(in.aiValue) * (in.power + in.mastery);
+	const double damage = static_cast<double>(in.aiValue) * (in.power + in.mastery) * in.damageFactor;
 	const double ratio = DAMAGE_PER_VALUE * damage / in.army;
 	const int n = std::min(casts, 13);
 

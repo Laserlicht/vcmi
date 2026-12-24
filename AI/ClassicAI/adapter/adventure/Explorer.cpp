@@ -9,6 +9,7 @@
  */
 #include "StdInc.h"
 #include "Explorer.h"
+#include "Puzzle.h"
 
 #include "../../../../lib/CPlayerState.h"
 #include "../../../../lib/StartInfo.h"
@@ -26,6 +27,9 @@
 #include "../../../../lib/pathfinder/CGPathNode.h"
 #include "../../../../lib/pathfinder/CPathfinder.h"
 #include "../../../../lib/pathfinder/PathfinderOptions.h"
+#include "../../../../lib/spells/CSpell.h"
+#include "../../../../lib/spells/ISpellMechanics.h"
+#include "../../../../lib/spells/Problem.h"
 
 namespace classicai
 {
@@ -244,7 +248,7 @@ std::vector<int> Explorer::friendlyReach(const CGHeroInstance & hero, const Rout
 	return result;
 }
 
-std::vector<Destination> Explorer::destinations(const CGHeroInstance & hero, const Routes & routes)
+std::vector<Destination> Explorer::destinations(const CGHeroInstance & hero, const Routes & routes, bool spells)
 {
 	std::vector<Destination> result;
 	const CGTownInstance * standing = hero.getVisitedTown();
@@ -272,6 +276,9 @@ std::vector<Destination> Explorer::destinations(const CGHeroInstance & hero, con
 			continue;
 
 		const RouteNode & node = routes.node(tile);
+		// the check after a step does not plan spells and leaves out everything with a surcharge
+		if(!spells && node.adjustedCost > node.realCost)
+			continue;
 		if(guarding)
 		{
 			if(!object || object->ID != Obj::HERO || state.cb->getPlayerRelations(state.player, object->getOwner()) != PlayerRelations::ENEMIES
@@ -382,7 +389,7 @@ Choice Explorer::choose(const CGHeroInstance & hero, int limit, bool spells, con
 {
 	const Routes routes(state, request(hero, limit, spells));
 	limitReached = routes.limitReached();
-	const std::vector<Destination> prizes = destinations(hero, routes);
+	const std::vector<Destination> prizes = destinations(hero, routes, spells);
 	const std::vector<int> spread = influence(hero, prizes);
 	const HeroMemory & memory = state.memory(&hero);
 	const int day = std::max(1, hero.movementPointsLimit());
@@ -607,6 +614,9 @@ bool Explorer::step(const CGHeroInstance & hero, const int3 & tile, const RouteN
 		CPathfinderHelper helper(state.game(), &hero, options);
 		if(helper.getMovementCost(current, next, layer, hero.movementPointsRemaining(), false) > hero.movementPointsRemaining())
 			return false;
+		if(const auto * met = objectAt(next, &hero); met && (met->ID == Obj::CREATURE_BANK || met->ID == Obj::CRYPT
+			|| met->ID == Obj::DERELICT_SHIP || met->ID == Obj::SHIPWRECK || met->ID == Obj::DRAGON_UTOPIA || met->ID == Obj::HERO))
+			keepLoot = true;
 		if(const auto * dwelling = dynamic_cast<const CGDwelling *>(objectAt(next, &hero)); dwelling && dwelling->ID != Obj::TOWN)
 			kingdom.tradeForRecruits(*dwelling);
 		state.cb->moveHero(&hero, hero.convertFromVisitablePos(next), false, layer);
@@ -628,12 +638,14 @@ void Explorer::walk(const CGHeroInstance & hero, Choice choice, int limit)
 	{
 		if(state.grailGuess && hero.visitablePos() == *state.grailGuess && choice.tile == *state.grailGuess)
 		{
-			if(hero.movementPointsRemaining() >= hero.movementPointsLimit())
+			// an impossible dig drops the guess until the puzzle is read again
+			if(hero.diggingStatus() == EDiggingStatus::CAN_DIG)
 			{
+				keepLoot = true;
 				state.cb->dig(&hero);
 				afterAction();
-				state.grailGuess.reset();
 			}
+			state.grailGuess.reset();
 			return;
 		}
 
@@ -648,6 +660,9 @@ void Explorer::walk(const CGHeroInstance & hero, Choice choice, int limit)
 		{
 			const auto & [tile, node] = way[i];
 			if(hero.movementPointsRemaining() <= 0 && node.step != StepKind::TOWN_PORTAL)
+				return;
+			const DoorJump jump = doorJump(hero, way, i, choice.tile);
+			if(jump != DoorJump::NONE)
 				return;
 			if(!step(hero, tile, node) || !alive())
 				return;
@@ -676,6 +691,80 @@ void Explorer::walk(const CGHeroInstance & hero, Choice choice, int limit)
 		if(!changed)
 			return;
 	}
+}
+
+Explorer::DoorJump Explorer::doorJump(const CGHeroInstance & hero, const std::vector<std::pair<int3, RouteNode>> & way, size_t next, const int3 & target)
+{
+	const CSpell * spell = nullptr;
+	for(const SpellID & id : hero.getSpellsInSpellbook())
+		if(travelSpell(*id.toSpell()) == TravelSpell::DIMENSION_DOOR)
+			spell = id.toSpell();
+	const int3 here = hero.visitablePos();
+	const TerrainTile * ground = state.game().getTile(here);
+	if(!spell || !hero.canCastThisSpell(spell) || (ground && !ground->visitableObjects.empty() && objectAt(here, &hero)))
+		return DoorJump::NONE;
+	const int cost = hero.getSpellCost(spell);
+	if(cost <= 0 || hero.mana < cost + 20)
+		return DoorJump::NONE;
+
+	const bool needed = way[next].second.step == StepKind::DIMENSION_DOOR;
+	spells::detail::ProblemImpl problem;
+	if(!spell->getAdventureMechanics().canBeCast(problem, state.cb.get(), &hero))
+		return needed ? DoorJump::STOP : DoorJump::NONE;
+
+	// the fewer casts are left, the more a jump has to save
+	static constexpr std::array<int, 6> SAVING = {1000, 150, 100, 75, 50, 25};
+	const int casts = std::min(6, (hero.mana - 20) / cost);
+	int required = SAVING.at(std::max(1, casts) - 1) * hero.movementPointsLimit() / 100;
+	const CGObjectInstance * goal = objectAt(target, &hero);
+	const auto manaSource = [](const CGObjectInstance * object)
+	{
+		return object && (object->ID == Obj::MAGIC_WELL || object->ID == Obj::MAGIC_SPRING);
+	};
+	if(manaSource(goal) && casts > 1)
+		required = 200;
+
+	const bool plansJump = std::any_of(way.begin() + next, way.end(), [](const auto & entry) { return entry.second.step == StepKind::DIMENSION_DOOR; });
+	const auto canLand = [&](const std::pair<int3, RouteNode> & entry, const int3 & from)
+	{
+		const auto & [tile, node] = entry;
+		const TerrainTile * data = state.game().getTile(tile);
+		return data && tile.z == from.z && std::abs(tile.x - from.x) <= 9 && std::abs(tile.y - from.y) <= 8 && node.boat == hero.inBoat()
+			&& !data->blocked() && !data->visitable() && !data->isWater();
+	};
+	// the price of one jump is taken as that of Expert mastery
+	const auto saving = [](const RouteNode & landing, int costThere) { return landing.realCost - costThere - 200; };
+
+	const int costHere = next == 0 ? 0 : way[next - 1].second.realCost;
+	int landing = -1;
+	for(size_t i = way.size(); i-- > next;)
+	{
+		const bool beforeMana = i + 2 == way.size() && manaSource(goal) && saving(way[i].second, costHere) > 0;
+		if(canLand(way[i], here) && (saving(way[i].second, costHere) >= required || plansJump || beforeMana))
+		{
+			landing = static_cast<int>(i);
+			break;
+		}
+	}
+	if(landing < 0)
+		return DoorJump::NONE;
+
+	// wait if a later take off saves more
+	for(int i = static_cast<int>(next); i < landing; ++i)
+	{
+		const auto & [tile, node] = way[i];
+		if(node.step == StepKind::DIMENSION_DOOR || objectAt(tile, &hero))
+			break;
+		if(tile.z != here.z)
+			continue;
+		if(canLand(way[landing], tile) && saving(way[landing].second, node.realCost) > saving(way[landing].second, costHere))
+			return DoorJump::NONE;
+	}
+
+	const int3 destination = way[landing].first;
+	state.cb->castSpell(&hero, spell->id, destination);
+	afterAction();
+	return DoorJump::CAST;
 }
 
 void Explorer::stayOrSleep(const CGHeroInstance & hero)
@@ -748,10 +837,17 @@ void Explorer::moveOnce(const CGHeroInstance & hero, bool lastHero)
 	const bool unexplored = !state.cb->isVisible(choice.tile);
 	const int3 before = hero.visitablePos();
 	const int movement = hero.movementPointsRemaining();
+	const int obelisks = visitedObelisks();
+	keepLoot = false;
 	walk(hero, choice, limit);
+	if(visitedObelisks() != obelisks)
+		updateGrailGuess();
 	if(!state.owns(id))
 		return;
-	kingdom.equip(hero);
+	if(keepLoot)
+		kingdom.leaveEquipment(hero);
+	else
+		kingdom.equip(hero);
 
 	if(state.exploring && unexplored && state.cb->isVisible(choice.tile))
 	{
@@ -796,6 +892,14 @@ int Explorer::hutValue() const
 	return sum > 0 ? HUT_VALUE : 0;
 }
 
+int Explorer::visitedObelisks() const
+{
+	const auto & map = state.game().getMap();
+	const auto team = state.cb->getPlayerTeam(state.player);
+	const auto visited = map.obelisksVisited.find(team ? team->id : TeamID());
+	return visited == map.obelisksVisited.end() ? 0 : visited->second;
+}
+
 void Explorer::updateGrailGuess()
 {
 	state.grailGuess.reset();
@@ -803,9 +907,18 @@ void Explorer::updateGrailGuess()
 	const int3 grail = map.grailPos;
 	if(!state.cb->isInTheMap(grail) || map.obeliskCount == 0)
 		return;
-	for(const auto * hero : state.myHeroes())
-		if(hero->hasArt(ArtifactID::GRAIL))
-			return;
+	for(const auto & [color, settings] : state.cb->getStartInfo()->playerInfos)
+	{
+		const auto * player = state.game().getPlayerState(color);
+		if(!player)
+			continue;
+		for(const auto * hero : player->getHeroes())
+			if(hero->hasArt(ArtifactID::GRAIL))
+				return;
+		for(const auto * town : player->getTowns())
+			if(town->hasBuilt(BuildingID::GRAIL))
+				return;
+	}
 
 	const auto team = state.cb->getPlayerTeam(state.player);
 	const auto visited = map.obelisksVisited.find(team ? team->id : TeamID());
@@ -823,22 +936,9 @@ void Explorer::updateGrailGuess()
 	if(static_cast<double>(pieces) / 48 < THRESHOLD.at(state.difficulty()))
 		return;
 
-	// The game keeps no picture of the puzzle to compare: the uncovered share of the area around
-	// the grail stands for the known tiles, which have to be explored to be recognised.
-	int matching = 0;
-	int known = 0;
-	for(int dy = -8; dy <= 8; ++dy)
-		for(int dx = -9; dx <= 9; ++dx)
-		{
-			const int3 tile = grail + int3(dx, dy, 0);
-			if(!state.cb->isInTheMap(tile))
-				continue;
-			++known;
-			if(state.cb->isVisible(tile))
-				++matching;
-		}
-	if(known > 0 && matching * 48 >= known * (48 - pieces) && matching > 0)
-		state.grailGuess = grail;
+	const GrailMap picture = readGrailMap(state);
+	if(const auto spot = guessGrail(picture, readPuzzle(state, picture, pieces)))
+		state.grailGuess = int3(spot->x, spot->y, spot->level);
 }
 
 }

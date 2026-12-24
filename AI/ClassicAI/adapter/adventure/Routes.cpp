@@ -219,7 +219,8 @@ void Routes::walk(int from)
 
 		if(object && object->ID == Obj::BOAT)
 		{
-			if(origin.boat)
+			// enemy heroes are assumed not to board boats
+			if(origin.boat || request.enemy)
 				continue;
 			embarks = true;
 			boat = true;
@@ -380,7 +381,7 @@ void Routes::travelSpells(int from)
 	{
 		const CSpell * spell = id.toSpell();
 		const TravelSpell kind = travelSpell(*spell);
-		if(kind == TravelSpell::NONE || hero->mana < hero->getSpellCost(spell) + MANA_RESERVE)
+		if(kind == TravelSpell::NONE || hero->mana < hero->getSpellCost(spell) + MANA_RESERVE || !hero->canCastThisSpell(spell))
 			continue;
 
 		if(kind == TravelSpell::TOWN_PORTAL)

@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "Equipment.h"
 #include "Objects.h"
 #include "Routes.h"
 
@@ -26,7 +27,7 @@ class Kingdom
 public:
 	/// `afterAction` waits until the game has settled after a request
 	Kingdom(AiState & state, Values & values, Objects & objects, std::function<void()> afterAction)
-		: state(state), values(values), objects(objects), afterAction(std::move(afterAction))
+		: state(state), values(values), objects(objects), afterAction(std::move(afterAction)), equipment(state, values, this->afterAction)
 	{}
 
 	Resources dailyIncome() const;
@@ -39,15 +40,19 @@ public:
 	void updateAverageArtifact();
 	void assessThreats(bool firstPass);
 
-	/// Puts on backpack artifacts that gain something
+	/// Equips again after the artifacts of the hero changed
 	void equip(const CGHeroInstance & hero);
+	/// Keeps the artifacts as they are until they change again
+	void leaveEquipment(const CGHeroInstance & hero);
+	Equipment & artifacts() { return equipment; }
+	void study(const CGTownInstance & town, const CGHeroInstance & hero);
 	void visitTown(const CGHeroInstance & hero, const CGTownInstance & town);
 	void buyBuildings();
 	void hireHero();
 	void sendGifts();
 
 	/// Trades spare resources for `units` of the cost; returns whether the town used up its build for today
-	bool tradeFor(const Resources & cost, int units);
+	bool tradeFor(const Resources & cost, int units, bool dryRun = false);
 	/// Sells spare resources for the creatures of the dwelling
 	void tradeForRecruits(const CGDwelling & dwelling);
 	void recruitAt(const CGDwelling & dwelling, const CArmedInstance & destination, const CGHeroInstance * hero, int morale, bool trade);
@@ -60,6 +65,7 @@ private:
 	Values & values;
 	Objects & objects;
 	std::function<void()> afterAction;
+	Equipment equipment;
 
 	int marketCount(bool possible) const;
 	std::vector<const CGTownInstance *> buildableMarkets() const;

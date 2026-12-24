@@ -28,6 +28,7 @@ set(test_SRCS
 
 		battleScripts/BattleEventDescriptionTest.cpp
 
+		classicAI/ClassicAdventureTest.cpp
 		classicAI/ClassicBattleAITest.cpp
 
 		entity/CArtifactTest.cpp

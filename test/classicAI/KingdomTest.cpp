@@ -9,6 +9,7 @@
  */
 #include "core/kingdom/Army.h"
 #include "core/kingdom/Economy.h"
+#include "core/kingdom/Grail.h"
 #include "core/kingdom/SkillValue.h"
 #include "core/kingdom/Targeting.h"
 
@@ -183,6 +184,63 @@ TEST(ClassicAISkills, ANewSkillMustBeWorthASlot)
 
 	EXPECT_TRUE(wantsSkill(Skill::BALLISTICS, hero));
 	EXPECT_FALSE(wantsSkill(Skill::DIPLOMACY, hero));
+}
+
+namespace
+{
+/// A 40x40 map whose every tile looks different, so a picture fits one place only
+GrailMap distinctMap()
+{
+	GrailMap map;
+	map.width = 40;
+	map.height = 40;
+	for(int i = 0; i < 1600; ++i)
+		map.tiles.push_back({static_cast<uint64_t>(i + 1), true, true});
+	return map;
+}
+
+GrailPicture pictureAt(const GrailMap & map, int x, int y)
+{
+	GrailPicture picture;
+	for(int row = 0; row < PUZZLE_HEIGHT; ++row)
+		for(int column = 0; column < PUZZLE_WIDTH; ++column)
+			picture.tiles[row * PUZZLE_WIDTH + column] = map.at(x + column - PUZZLE_WIDTH / 2, y + row - PUZZLE_HEIGHT / 2, 0).look;
+	return picture;
+}
+}
+
+TEST(ClassicAIGrail, FindsTheUncoveredCentre)
+{
+	const GrailMap map = distinctMap();
+	const auto guess = guessGrail(map, pictureAt(map, 20, 20));
+	ASSERT_TRUE(guess);
+	EXPECT_EQ(guess->x, 20);
+	EXPECT_EQ(guess->y, 20);
+}
+
+TEST(ClassicAIGrail, CoveredCentreGuessesTheNearestCoveredTile)
+{
+	const GrailMap map = distinctMap();
+	GrailPicture picture = pictureAt(map, 20, 20);
+	picture.tiles[(PUZZLE_HEIGHT / 2) * PUZZLE_WIDTH + PUZZLE_WIDTH / 2].reset();
+	const auto guess = guessGrail(map, picture);
+	ASSERT_TRUE(guess);
+	EXPECT_EQ(guess->x, 20);
+	EXPECT_EQ(guess->y, 20);
+}
+
+TEST(ClassicAIGrail, NothingExploredOrTooManyPlacesGivesNoGuess)
+{
+	GrailMap map = distinctMap();
+	const GrailPicture picture = pictureAt(map, 20, 20);
+	for(auto & tile : map.tiles)
+		tile.explored = false;
+	EXPECT_FALSE(guessGrail(map, picture));
+
+	GrailMap uniform = distinctMap();
+	for(auto & tile : uniform.tiles)
+		tile.look = 1;
+	EXPECT_FALSE(guessGrail(uniform, pictureAt(uniform, 20, 20)));
 }
 
 }

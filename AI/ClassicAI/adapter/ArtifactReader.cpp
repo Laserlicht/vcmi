@@ -16,6 +16,8 @@
 #include "../../../lib/CPlayerState.h"
 #include "../../../lib/CCreatureHandler.h"
 #include "../../../lib/CStack.h"
+#include "../../../lib/callback/IGameInfoCallback.h"
+#include "../../../lib/mapping/CMapHeader.h"
 #include "../../../lib/GameLibrary.h"
 #include "../../../lib/entities/artifact/CArtifact.h"
 #include "../../../lib/entities/artifact/CArtifactInstance.h"
@@ -223,7 +225,19 @@ std::vector<ArtifactEffectValue> effectsOf(const CArtifact & artifact, const CGH
 int artifactWorth(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player, bool worn, bool exact)
 {
 	const ArtifactHero values = describe(hero);
-	return artifactValue(effectsOf(artifact, hero, values, player, worn), values, worn, exact);
+	int result = artifactValue(effectsOf(artifact, hero, values, player, worn), values, worn, exact);
+
+	// an artifact the victory condition asks for is worth more than anything else
+	for(const auto & event : hero.cb->getMapHeader()->triggeredEvents)
+		if(event.effect.type == EventEffect::VICTORY)
+			event.trigger.test([&](const EventCondition & condition)
+			{
+				if((condition.condition == EventCondition::HAVE_ARTIFACT || condition.condition == EventCondition::TRANSPORT)
+					&& condition.objectType.as<ArtifactID>() == artifact.getId())
+					result += 5000000;
+				return false;
+			});
+	return result;
 }
 
 int equipValue(const CArtifact & artifact, const CGHeroInstance & hero, const PlayerState & player)
