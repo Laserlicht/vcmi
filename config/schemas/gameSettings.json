@@ -53,7 +53,7 @@
 			"type" : "object",
 			"additionalProperties" : false,
 			"properties" : {
-				"aiExplorerMovementBonus" :       { "type" : "number" },
+				"aiMovementBonus" :               { "type" : "object" },
 				"perPlayerOnMapCap"  :            { "type" : "number" },
 				"perPlayerTotalCap"  :            { "type" : "number" },
 				"hireDefeated" :                  { "type" : "boolean" },

@@ -92,7 +92,7 @@ const std::vector<GameSettings::SettingOption> GameSettings::settingProperties =
 		{EGameSettings::DWELLINGS_MERGE_ON_RECRUIT,                       "dwellings", "mergeOnRecruit"                       },
 		{EGameSettings::GENERAL_DAYS_PER_WEEK,                            "general",   "daysPerWeek"                          },
 		{EGameSettings::GENERAL_WEEKS_PER_MONTH,                          "general",   "weeksPerMonth"                        },
-		{EGameSettings::HEROES_AI_EXPLORER_MOVEMENT_BONUS,                "heroes",    "aiExplorerMovementBonus"              },
+		{EGameSettings::HEROES_AI_MOVEMENT_BONUS,                         "heroes",    "aiMovementBonus"                      },
 		{EGameSettings::HEROES_BACKPACK_CAP,                              "heroes",    "backpackSize"                         },
 		{EGameSettings::HEROES_BASE_SCOUNTING_RANGE,                      "heroes",    "baseScoutingRange"                    },
 		{EGameSettings::HEROES_HIRE_DEFEATED,                             "heroes",    "hireDefeated"                         },

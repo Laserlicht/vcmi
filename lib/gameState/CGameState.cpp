@@ -521,19 +521,26 @@ void CGameState::initDifficulty(vstd::RNG & randomGenerator)
 		setDifficulty(p, p.human ? difficultyHuman : difficultyAI);
 	}
 
-	const auto explorerBonus = getSettings().getInteger(EGameSettings::HEROES_AI_EXPLORER_MOVEMENT_BONUS);
-	if(explorerBonus > 0)
+	const JsonNode & movement = getSettings().getValue(EGameSettings::HEROES_AI_MOVEMENT_BONUS);
+	const char * difficulty = GameConstants::DIFFICULTY_NAMES.at(getStartInfo()->difficulty);
+	const auto baseBonus = movement["base"][difficulty].Integer();
+	const auto explorerBonus = movement["explorer"][difficulty].Integer();
+	const int players = movement["players"].isNull() ? PlayerColor::PLAYER_LIMIT_I : static_cast<int>(movement["players"].Integer());
+	for(auto & [color, player] : this->players)
 	{
-		for(auto & elem : players)
-		{
-			// one computer player out of three, as there are three equally likely personalities
-			if(elem.second.human || randomGenerator.nextInt(0, 2) != 0)
-				continue;
+		if(player.human || color.getNum() >= players)
+			continue;
 
-			auto bonus = std::make_shared<Bonus>(BonusDuration::PERMANENT, BonusType::MOVEMENT, BonusSource::OTHER, static_cast<int>(explorerBonus), BonusSourceID());
-			bonus->subtype = BonusCustomSubtype::heroMovementLand;
-			elem.second.addNewBonus(bonus);
-		}
+		auto value = baseBonus;
+		// one computer player out of three, as there are three equally likely personalities
+		if(explorerBonus > 0 && randomGenerator.nextInt(0, 2) == 0)
+			value += explorerBonus;
+		if(value <= 0)
+			continue;
+
+		auto bonus = std::make_shared<Bonus>(BonusDuration::PERMANENT, BonusType::MOVEMENT, BonusSource::OTHER, static_cast<int>(value), BonusSourceID());
+		bonus->subtype = BonusCustomSubtype::heroMovementLand;
+		player.addNewBonus(bonus);
 	}
 
 	if (campaign)
