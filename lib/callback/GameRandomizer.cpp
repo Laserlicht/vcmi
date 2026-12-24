@@ -9,6 +9,7 @@
  */
 #include "StdInc.h"
 #include "GameRandomizer.h"
+#include "../CPlayerState.h"
 
 #include "IGameInfoCallback.h"
 
@@ -85,6 +86,17 @@ bool GameRandomizer::rollGoodMorale(ObjectInstanceID actor, int moraleValue)
 bool GameRandomizer::rollBadMorale(ObjectInstanceID actor, int moraleValue)
 {
 	return rollMoraleLuck(badMoraleSeed, actor, moraleValue, EGameSettings::COMBAT_MORALE_BIAS, EGameSettings::COMBAT_MORALE_DICE_SIZE, EGameSettings::COMBAT_BAD_MORALE_CHANCE);
+}
+
+bool GameRandomizer::ignoresBadMorale(PlayerColor owner)
+{
+	const auto chance = gameInfo.getSettings().getInteger(EGameSettings::COMBAT_AI_BAD_MORALE_IGNORE_CHANCE);
+	if(chance <= 0)
+		return false;
+	// neutral armies are led by the computer as well
+	if(owner.isValidPlayer() && gameInfo.getPlayerState(owner)->isHuman())
+		return false;
+	return getDefault().nextInt(1, 100) <= chance;
 }
 
 bool GameRandomizer::rollGoodLuck(ObjectInstanceID actor, int luckValue)

@@ -50,7 +50,7 @@ static std::optional<BattleAction> chooseBadMoraleAction(const CBattleInfoCallba
 		return std::nullopt;
 
 	ObjectInstanceID ownerArmy = battle.getBattle()->getSideArmy(unit.unitSide())->id;
-	if(!randomizer.rollBadMorale(ownerArmy, -morale))
+	if(!randomizer.rollBadMorale(ownerArmy, -morale) || randomizer.ignoresBadMorale(unit.unitOwner()))
 		return std::nullopt;
 
 	return BattleAction::makeBadMorale(&unit);

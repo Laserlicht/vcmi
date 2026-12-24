@@ -108,6 +108,8 @@ public:
 	bool rollBadMorale(ObjectInstanceID actor, int moraleValue);
 	bool rollGoodLuck(ObjectInstanceID actor, int luckValue);
 	bool rollBadLuck(ObjectInstanceID actor, int luckValue);
+	/// Whether a computer player shrugs off a bad morale freeze, by the game setting for it
+	bool ignoresBadMorale(PlayerColor owner);
 
 	bool rollCombatAbility(ObjectInstanceID actor, int percentageChance);
 
