@@ -23,3 +23,26 @@ assign_source_group(${classicAICore_SRCS} ${classicAICore_HEADERS})
 
 add_library(ClassicAICore OBJECT ${classicAICore_SRCS} ${classicAICore_HEADERS})
 target_include_directories(ClassicAICore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+set(classicAI_SRCS
+		adapter/BattleReader.cpp
+		adapter/ClassicBattleAI.cpp
+)
+
+set(classicAI_HEADERS
+		StdInc.h
+
+		adapter/BattleReader.h
+		adapter/ClassicBattleAI.h
+)
+
+assign_source_group(${classicAI_SRCS} ${classicAI_HEADERS})
+
+add_library(ClassicAI OBJECT ${classicAI_SRCS} ${classicAI_HEADERS})
+target_compile_definitions(ClassicAI PRIVATE VCMI_DLL=1)
+
+target_include_directories(ClassicAI PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ClassicAI PRIVATE vcmiMain ClassicAICore)
+
+vcmi_set_output_dir(ClassicAI "AI")
+enable_pch(ClassicAI)

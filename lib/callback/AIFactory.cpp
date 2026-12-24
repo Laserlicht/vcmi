@@ -25,6 +25,7 @@
 #  include "../../AI/MMAI/MMAI.h"
 #endif
 #include "../../AI/EmptyAI/CEmptyAI.h"
+#include "../../AI/ClassicAI/adapter/ClassicBattleAI.h"
 
 std::shared_ptr<CGlobalAI> AIFactory::createAdventureAI(const std::string & name)
 {
@@ -56,6 +57,9 @@ std::shared_ptr<CBattleGameInterface> AIFactory::createBattleAI(const std::strin
 #else
 		throw std::runtime_error("BattleAI is not available in this build!");
 #endif
+
+	if(name == "ClassicAI")
+		return std::make_shared<classicai::ClassicBattleAI>();
 
 	if(name == "StupidAI")
 #ifdef ENABLE_STUPID_AI

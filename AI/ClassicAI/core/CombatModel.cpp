@@ -270,6 +270,14 @@ CombatPath CombatModel::searchPaths(int mover, int speed, int limit, int friendl
 	request.limit = s.bound || speed == 0 ? 0 : limit;
 	rules.terrain(mover, request.blocked, request.slowing);
 
+	// computer stacks in town battles avoid the moat unless they are strong enough to ignore its damage
+	if(field.siege.active && field.computer.at(s.side))
+	{
+		const long long health = hits(s);
+		const long long damage = field.siege.moatDamage;
+		request.forbidSlowing = (s.side == DEFENDER || !field.siege.drawbridgeUp || health <= 4 * damage) && health <= 40 * damage;
+	}
+
 	for(int i = 0; i < size(); ++i)
 	{
 		const Stack & other = stack(i);
