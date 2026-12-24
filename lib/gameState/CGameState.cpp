@@ -237,7 +237,7 @@ void CGameState::init(const IMapService * mapService, StartInfo * si, IGameRando
 	randomizeMapObjects(gameRandomizer);
 	placeStartingHeroes(randomGenerator);
 	initOwnedObjects();
-	initDifficulty();
+	initDifficulty(randomGenerator);
 	adjustObjectsToMapBounds();
 	initHeroes(gameRandomizer);
 	initStartingBonus(gameRandomizer);
@@ -479,7 +479,7 @@ void CGameState::initGlobalBonuses()
 	}
 }
 
-void CGameState::initDifficulty()
+void CGameState::initDifficulty(vstd::RNG & randomGenerator)
 {
 	logGlobal->debug("\tLoading difficulty settings");
 	JsonNode config = JsonUtils::assembleFromFiles("config/difficulty.json");
@@ -519,6 +519,21 @@ void CGameState::initDifficulty()
 	{
 		PlayerState &p = elem.second;
 		setDifficulty(p, p.human ? difficultyHuman : difficultyAI);
+	}
+
+	const auto explorerBonus = getSettings().getInteger(EGameSettings::HEROES_AI_EXPLORER_MOVEMENT_BONUS);
+	if(explorerBonus > 0)
+	{
+		for(auto & elem : players)
+		{
+			// one computer player out of three, as there are three equally likely personalities
+			if(elem.second.human || randomGenerator.nextInt(0, 2) != 0)
+				continue;
+
+			auto bonus = std::make_shared<Bonus>(BonusDuration::PERMANENT, BonusType::MOVEMENT, BonusSource::OTHER, static_cast<int>(explorerBonus), BonusSourceID());
+			bonus->subtype = BonusCustomSubtype::heroMovementLand;
+			elem.second.addNewBonus(bonus);
+		}
 	}
 
 	if (campaign)

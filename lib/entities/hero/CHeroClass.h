@@ -34,7 +34,7 @@ public:
 		MAGIC
 	};
 
-	//double aggression; // not used in vcmi.
+	double aggression = 1.0; ///< courage of computer players, relative to 1.0
 	FactionID faction;
 	ui8 affinity; // affinity, using EClassAffinity enum
 

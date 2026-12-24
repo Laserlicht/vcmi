@@ -87,6 +87,7 @@ public:
 	{
 		si32 cost = 0;
 		si32 power = 0;
+		si32 aiValue = 0; ///< value estimate used by computer players
 
 		bool smartTarget = true;
 		bool clearTarget = false;

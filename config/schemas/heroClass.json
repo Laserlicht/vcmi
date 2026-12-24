@@ -77,6 +77,10 @@
 				"type" : "number"
 			}
 		},
+		"aggression" : {
+			"type" : "number",
+			"description" : "Courage of computer players using this class, relative to 1.0"
+		},
 		"secondarySkills" : {
 			"type" : "object",
 			"description" : "Chance to get specific secondary skill on level-up. All missing skills are considered to be banned",

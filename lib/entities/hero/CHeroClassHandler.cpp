@@ -84,6 +84,9 @@ std::shared_ptr<CHeroClass> CHeroClassHandler::loadFromJson(LibraryLoadContext &
 	fillPrimarySkillData(context, node, heroClass.get(), PrimarySkill::SPELL_POWER);
 	fillPrimarySkillData(context, node, heroClass.get(), PrimarySkill::KNOWLEDGE);
 
+	if(!node["aggression"].isNull())
+		heroClass->aggression = node["aggression"].Float();
+
 	auto percentSumm = std::accumulate(heroClass->primarySkillLowLevel.begin(), heroClass->primarySkillLowLevel.end(), 0);
 	if(percentSumm <= 0)
 		logMod->error("Hero class %s has wrong lowLevelChance values: must be above zero!", heroClass->identifier, percentSumm);
@@ -149,7 +152,7 @@ std::vector<JsonNode> CHeroClassHandler::loadLegacyData(LibraryLoadContext & con
 
 		entry["name"].String() = parser.readString();
 
-		parser.readNumber(); // unused aggression
+		entry["aggression"].Float() = parser.readNumber();
 
 		for(const auto & name : NPrimarySkill::names)
 			entry["primarySkills"][name].Float() = parser.readNumber();

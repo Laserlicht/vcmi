@@ -77,8 +77,7 @@ std::vector<JsonNode> CSpellHandler::loadLegacyData(LibraryLoadContext & context
 			for(const auto & name : NFaction::names)
 				chances[name].Integer() = static_cast<si64>(parser.readNumber());
 
-			// Unused, AI values
-			parser.readNumArray<si32>(GameConstants::SPELL_SCHOOL_LEVELS);
+			auto aiValues = parser.readNumArray<si32>(GameConstants::SPELL_SCHOOL_LEVELS);
 
 			std::vector<std::string> descriptions;
 			for(size_t i = 0; i < GameConstants::SPELL_SCHOOL_LEVELS; i++)
@@ -93,6 +92,7 @@ std::vector<JsonNode> CSpellHandler::loadLegacyData(LibraryLoadContext & context
 				level["description"].String() = descriptions[i];
 				level["cost"].Integer() = costs[i];
 				level["power"].Integer() = powers[i];
+				level["aiValue"].Integer() = aiValues[i];
 			}
 
 			legacyData.push_back(lineNode);
@@ -463,6 +463,7 @@ std::shared_ptr<CSpell> CSpellHandler::loadFromJson(LibraryLoadContext & context
 		levelObject.clearAffected = levelNode["targetModifier"]["clearAffected"].Bool();
 		levelObject.range         = spellRangeInHexes(levelNode["range"].String());
 		levelObject.power         = levelNode["power"].Integer();
+		levelObject.aiValue       = static_cast<si32>(levelNode["aiValue"].Integer());
 		levelObject.effects = levelNode["effects"];
 		levelObject.cumulativeEffects = levelNode["cumulativeEffects"];
 

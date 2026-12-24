@@ -324,6 +324,10 @@
 				"power" : {
 					"type" : "number"
 				},
+				"aiValue" : {
+					"type" : "number",
+					"description" : "Value estimate used by computer players: damage per point of power for damage and summoning spells, percent of army value otherwise"
+				},
 				"range" : {
 					"type" : "string",
 					"description" : "spell range description in SRSL"

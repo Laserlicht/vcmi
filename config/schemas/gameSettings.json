@@ -53,6 +53,7 @@
 			"type" : "object",
 			"additionalProperties" : false,
 			"properties" : {
+				"aiExplorerMovementBonus" :       { "type" : "number" },
 				"perPlayerOnMapCap"  :            { "type" : "number" },
 				"perPlayerTotalCap"  :            { "type" : "number" },
 				"hireDefeated" :                  { "type" : "boolean" },
@@ -107,6 +108,11 @@
 			"additionalProperties" : false,
 			"properties" : {
 				"abilityBias" :                   { "type" : "number" },
+				"aiArrangesArmy" :                { "type" : "boolean" },
+				"aiBadMoraleIgnoreChance" :       { "type" : "number" },
+				"aiBattlesQuickResolve" :         { "type" : "boolean" },
+				"quickResolveAfterRounds" :       { "type" : "number" },
+				"quickResolveLoserTakesArtifacts" : { "type" : "boolean" },
 				"goodMoraleChance" :              { "type" : "array" },
 				"badMoraleChance" :               { "type" : "array" },
 				"moraleDiceSize" :                { "type" : "number" },

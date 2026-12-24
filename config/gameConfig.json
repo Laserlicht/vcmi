@@ -525,6 +525,8 @@
 
 		"heroes" :
 		{
+			// Some computer players get this many extra movement points per hero and day, 0 = disabled
+			"aiExplorerMovementBonus" : 0,
 			// number of heroes that player can have active on map at the same time
 			"perPlayerOnMapCap" : 8,
 			// number of heroes that player can have in total, including garrisoned
@@ -617,6 +619,18 @@
 			// Bias for morale rolls. See abilityBias for detailed description
 			// Recommended value is around moraleDiceSize / 4
 			"moraleBias" : 8,
+
+			// Optional rules for computer players, all disabled by default
+			// Computer player orders its army before a battle against a human
+			"aiArrangesArmy" : false,
+			// Percent chance that a computer player ignores a bad morale freeze
+			"aiBadMoraleIgnoreChance" : 0,
+			// Battles between computer players are resolved by the quick combat model instead of being played
+			"aiBattlesQuickResolve" : false,
+			// Battles that are resolved without display are decided by the quick combat model after this many rounds, 0 = never
+			"quickResolveAfterRounds" : 0,
+			// The quick combat model moves artifacts of the winner to the defeated hero, instead of the other way round
+			"quickResolveLoserTakesArtifacts" : false,
 
 			// defines dice chance and dice size of a luck roll, based on creature's luck
 			"goodLuckChance" : [ 1, 2, 3 ],
