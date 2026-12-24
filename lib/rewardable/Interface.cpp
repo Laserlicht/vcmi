@@ -11,6 +11,8 @@
 #include "StdInc.h"
 #include "Interface.h"
 
+#include "../mapObjects/TownBuildingInstance.h"
+
 #include "../TerrainHandler.h"
 #include "../CPlayerState.h"
 #include "../CSoundBase.h"
@@ -494,6 +496,8 @@ void Rewardable::Interface::doHeroVisit(IGameEventCallback & gameEvents, const C
 		auto visitedRewards = getAvailableRewards(h, Rewardable::EEventType::EVENT_ALREADY_VISITED);
 		if (!visitedRewards.empty())
 			grantRewardWithMessage(gameEvents, h, visitedRewards[0], false);
+		else if(dynamic_cast<const TownRewardableBuildingInstance *>(this))
+			logMod->debug("No message for visiting already visited town building");
 		else
 			logMod->warn("No applicable message for visiting already visited object!");
 	}
