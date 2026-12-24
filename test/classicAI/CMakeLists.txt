@@ -2,6 +2,7 @@ set(classicaitest_SRCS
 		BattleDeciderTest.cpp
 		CombatModelTest.cpp
 		CombatPathTest.cpp
+		SpellTest.cpp
 )
 
 add_executable(classicaitest ${classicaitest_SRCS})
