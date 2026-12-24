@@ -66,6 +66,15 @@ class BattleProcessor : boost::noncopyable
 
 	void setBattleResult(const CBattleInfoCallback & battle, EBattleResult resultType, BattleSide victoriusSide);
 
+	/// Battles between computer players may be decided by the quick battle model, by game setting
+	bool resolvesQuickly(PlayerColor attacker, PlayerColor defender) const;
+	/// Neutral armies and computer players
+	bool isComputer(PlayerColor player) const;
+	/// Orders the armies of computer players against humans, if the game setting asks for it
+	void arrangeComputerArmies(const BattleSideArray<const CArmedInstance *> & armies, const BattleSideArray<const CGHeroInstance *> & heroes);
+	/// Decides the battle by the quick battle model and ends it
+	void resolveQuickly(const BattleID & battleID);
+
 public:
 	/// The battle activity, wherever it is on either belligerent's stack. One activity is
 	/// shared by both sides and a player is in at most one battle, so the side that still

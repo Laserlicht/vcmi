@@ -10,6 +10,8 @@
 #include "StdInc.h"
 #include "BattleProcessor.h"
 
+#include "../../lib/IGameSettings.h"
+
 #include "BattleActionProcessor.h"
 #include "BattleFlowProcessor.h"
 #include "BattleResultProcessor.h"
@@ -117,6 +119,9 @@ void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInsta
 
 	BattleSideArray<const CArmedInstance *> armies{army1, army2};
 	BattleSideArray<const CGHeroInstance*>heroes{hero1, hero2};
+
+	if(!restarted)
+		arrangeComputerArmies(armies, heroes);
 
 	auto battleID = setupBattle(tile, armies, heroes, layout, town); //initializes stacks, places creatures on battlefield, blocks and informs player interfaces
 
@@ -350,6 +355,15 @@ bool BattleProcessor::makePlayerBattleAction(const BattleID & battleID, PlayerCo
 
 	if (!battle)
 		return false;
+
+	// Battles decided by the quick battle model are resolved when their first action arrives:
+	// by then whatever started the battle, such as a hero movement, is over.
+	if(resolvesQuickly(battle->getSidePlayer(BattleSide::ATTACKER), battle->getSidePlayer(BattleSide::DEFENDER)))
+	{
+		if(!resultProcessor->battleIsEnding(*battle))
+			resolveQuickly(battleID);
+		return true;
+	}
 
 	const bool tacticsPhase = battle->battleGetTacticDist() != 0;
 	bool result = actionsProcessor->makePlayerBattleAction(*battle, player, ba);

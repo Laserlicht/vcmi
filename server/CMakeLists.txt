@@ -3,6 +3,7 @@ set(vcmiservercommon_SRCS
 
 		battles/BattleActionProcessor.cpp
 		battles/BattleFlowProcessor.cpp
+		battles/ComputerBattles.cpp
 		battles/BattleProcessor.cpp
 		battles/BattleResultProcessor.cpp
 

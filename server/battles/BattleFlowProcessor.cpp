@@ -247,6 +247,13 @@ void BattleFlowProcessor::activateNextStack(const CBattleInfoCallback & battle)
 			if(endBattleIfRoundLimitReached(battle))
 				return;
 
+			const auto quickAfter = gameHandler->gameInfo().getSettings().getInteger(EGameSettings::COMBAT_QUICK_RESOLVE_AFTER_ROUNDS);
+			if(quickAfter > 0 && battle.battleGetRound() >= quickAfter)
+			{
+				owner->resolveQuickly(battle.getBattle()->getBattleID());
+				return;
+			}
+
 			startNextRound(battle, false);
 
 			// round start triggers (e.g. damage-over-time battle event scripts) may have killed the last

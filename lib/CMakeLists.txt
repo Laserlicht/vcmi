@@ -60,6 +60,8 @@ set(lib_MAIN_SRCS
 	battle/BattleInfo.cpp
 	battle/BattleLayout.cpp
 	battle/BattleProxy.cpp
+	battle/QuickBattle.cpp
+	battle/QuickBattleSetup.cpp
 	battle/BattleStateInfoForRetreat.cpp
 	battle/CBattleInfoCallback.cpp
 	battle/CBattleInfoEssentials.cpp
@@ -495,6 +497,8 @@ set(lib_MAIN_HEADERS
 	battle/BattleSide.h
 	battle/BattleStateInfoForRetreat.h
 	battle/BattleProxy.h
+	battle/QuickBattle.h
+	battle/QuickBattleSetup.h
 	battle/BattleUnitTurnReason.h
 	battle/UnitTurnStatus.h
 	battle/CBattleInfoCallback.h

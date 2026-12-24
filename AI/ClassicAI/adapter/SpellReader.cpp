@@ -312,6 +312,9 @@ double SpellReader::work(const SpellData & spell, int stack) const
 int SpellReader::spellDamage(const SpellData & spell, int stack, int amount) const
 {
 	const spells::Caster * caster = casterOf(spell);
+	// a side without a hero adds no hero bonuses: the stack itself stands in as caster
+	if(!caster)
+		caster = reader.unit(stack);
 	const CSpell * definition = SpellID(spell.id).toSpell();
 	const int64_t damage = definition->adjustRawDamage(caster, reader.unit(stack), amount);
 	return static_cast<int>(std::clamp<int64_t>(damage, 0, std::numeric_limits<int>::max() / 4));

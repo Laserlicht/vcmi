@@ -13,6 +13,9 @@
 
 #include "AI/ClassicAI/adapter/ClassicBattleAI.h"
 #include "lib/CPlayerState.h"
+#include "lib/IGameSettings.h"
+#include "lib/json/JsonNode.h"
+#include "lib/mapping/CMap.h"
 #include "lib/StartInfo.h"
 #include "lib/battle/BattleAction.h"
 #include "lib/battle/CPlayerBattleCallback.h"
@@ -224,6 +227,34 @@ TEST_F(ClassicBattleAITest, fights_for_a_human_in_automatic_combat)
 	playToTheEnd();
 }
 
+TEST_F(ClassicBattleAITest, fights_against_a_human_player)
+{
+	gameState()->getStartInfo()->getIthPlayersSettings(PlayerColor(0)).connectedPlayerIDs.insert(PlayerConnectionID(1));
+	gameState()->getPlayerState(PlayerColor(1))->human = false;
+	teach(attackerSideHero, {SpellID::MAGIC_ARROW}, 1, 2);
+	teach(defenderSideHero, {SpellID::MAGIC_ARROW, SpellID::SLOW, SpellID::CURE}, 2, 5);
+	field();
+	const auto * human = put(BattleSide::ATTACKER, "swordsman", 1, 3, 20);
+	put(BattleSide::DEFENDER, "swordsman", 15, 3, 30);
+	put(BattleSide::DEFENDER, "archer", 15, 7, 20);
+	beginCombat();
+	connect();
+
+	// the human only ever defends, the AI has to win
+	for(int i = 0; i < 200 && server.battleResults.empty() && !HasFailure(); ++i)
+	{
+		const auto * active = battle()->battleActiveUnit();
+		ASSERT_NE(active, nullptr);
+		if(active->unitSide() == BattleSide::ATTACKER)
+			ASSERT_TRUE(defend(battle()->getStack(active->unitId())));
+		else
+			step();
+	}
+	ASSERT_FALSE(server.battleResults.empty());
+	EXPECT_EQ(server.battleResults.front().winner, BattleSide::DEFENDER);
+	EXPECT_FALSE(human->alive());
+}
+
 TEST_F(ClassicBattleAITest, arranges_its_stacks_in_the_tactics_phase)
 {
 	field();
@@ -337,17 +368,37 @@ TEST_F(ClassicBattleAITest, pit_lord_raises_demons)
 TEST_F(ClassicBattleAITest, master_genie_enchants_an_ally)
 {
 	field();
-	auto * genie = put(BattleSide::ATTACKER, "masterGenie", 1, 1, 2);
-	put(BattleSide::ATTACKER, "champion", 2, 5, 40);
+	// every genie skips the search with a chance of 30 %, so there are enough of them
+	std::vector<const CStack *> genies;
+	for(int y = 0; y < 10; ++y)
+		genies.push_back(put(BattleSide::ATTACKER, "masterGenie", 1, y, 1));
+	put(BattleSide::ATTACKER, "champion", 2, 10, 40);
 	put(BattleSide::DEFENDER, "champion", 14, 5, 40);
 	beginCombat();
 	connect();
 
 	bool enchanted = false;
-	// the genie skips the search by chance
-	for(int i = 0; i < 6 && !enchanted && genie->alive() && genie->canCast(); ++i)
-		enchanted = stepWith(genie).actionType == BattleActionID::RANDOM_SPELL;
+	for(size_t i = 0; i < genies.size() && !enchanted; ++i)
+		enchanted = stepWith(genies[i]).actionType == BattleActionID::RANDOM_SPELL;
 	EXPECT_TRUE(enchanted);
+}
+
+// neutral creatures lead a side without a hero, yet they judge the spells of the enemy hero
+TEST_F(ClassicBattleAITest, genie_without_a_hero_weighs_protection_against_an_enemy_hero)
+{
+	teach(attackerSideHero, {SpellID::FIREBALL, SpellID::LIGHTNING_BOLT, SpellID::MAGIC_ARROW}, 2, 8);
+	startSiege(); // the defending town has no hero
+	battle()->stacks.erase(std::remove_if(battle()->stacks.begin(), battle()->stacks.end(), [](const auto & stack)
+	{
+		return stack->unitSlot().getNum() >= 0;
+	}), battle()->stacks.end());
+	put(BattleSide::ATTACKER, "swordsman", 1, 3, 40);
+	put(BattleSide::DEFENDER, "masterGenie", 14, 3, 10);
+	put(BattleSide::DEFENDER, "giant", 14, 7, 10);
+	beginCombat();
+	connect();
+
+	playToTheEnd();
 }
 
 TEST_F(ClassicBattleAITest, faerie_dragon_casts_its_rolled_spell)
@@ -360,6 +411,118 @@ TEST_F(ClassicBattleAITest, faerie_dragon_casts_its_rolled_spell)
 
 	const BattleAction action = stepWith(dragon);
 	EXPECT_EQ(action.actionType, BattleActionID::UNIT_SPELL);
+}
+
+/// The optional rules for computer players of section 6, switched on by game settings
+class ComputerBattleRulesTest : public BattleTestFixture
+{
+public:
+	void SetUp() override
+	{
+		BattleTestFixture::SetUp();
+		startGame();
+		// the players of the test map are human, the rules are about computer players
+		for(const int player : {0, 1})
+			gameState()->getPlayerState(PlayerColor(player))->human = false;
+	}
+
+	void enable(EGameSettings option, const JsonNode & value)
+	{
+		gameState()->getMap().overrideGameSetting(option, value);
+	}
+
+	void army(CGHeroInstance * hero, const std::vector<std::pair<std::string, int>> & stacks)
+	{
+		hero->clearSlots();
+		for(size_t i = 0; i < stacks.size(); ++i)
+			hero->setCreature(SlotID(static_cast<int>(i)), creatureByName("core:" + stacks[i].first), stacks[i].second);
+	}
+
+	static int total(const CGHeroInstance * hero)
+	{
+		int result = 0;
+		for(const auto & [slot, stack] : hero->Slots())
+			result += stack->getCount();
+		return result;
+	}
+};
+
+TEST_F(ComputerBattleRulesTest, computer_battles_are_resolved_by_the_model)
+{
+	enable(EGameSettings::COMBAT_AI_BATTLES_QUICK_RESOLVE, JsonNode(true));
+	army(attackerSideHero, {{"swordsman", 100}, {"archer", 100}});
+	army(defenderSideHero, {{"swordsman", 5}});
+
+	gameHandler->battles->startBattle(attackerSideHero, defenderSideHero);
+	// whatever started the battle is over by the time the first action arrives
+	EXPECT_TRUE(server.battleResults.empty());
+	defend(battle()->getStack(battle()->battleActiveUnit()->unitId()));
+
+	ASSERT_EQ(server.battleResults.size(), 1U);
+	EXPECT_EQ(server.battleResults.front().winner, BattleSide::ATTACKER);
+}
+
+TEST_F(ComputerBattleRulesTest, long_battles_are_decided_after_the_round_limit)
+{
+	enable(EGameSettings::COMBAT_QUICK_RESOLVE_AFTER_ROUNDS, JsonNode(2));
+	army(attackerSideHero, {{"swordsman", 100}});
+	army(defenderSideHero, {{"swordsman", 5}});
+	gameHandler->battles->startBattle(attackerSideHero, defenderSideHero);
+
+	for(int i = 0; i < 20 && server.battleResults.empty(); ++i)
+	{
+		const auto * active = battle()->battleActiveUnit();
+		ASSERT_NE(active, nullptr);
+		ASSERT_TRUE(defend(battle()->getStack(active->unitId())));
+	}
+
+	ASSERT_EQ(server.battleResults.size(), 1U);
+	EXPECT_EQ(server.battleResults.front().winner, BattleSide::ATTACKER);
+}
+
+TEST_F(ComputerBattleRulesTest, the_original_gives_the_loot_to_the_defeated_hero)
+{
+	enable(EGameSettings::COMBAT_AI_BATTLES_QUICK_RESOLVE, JsonNode(true));
+	enable(EGameSettings::COMBAT_QUICK_RESOLVE_LOSER_TAKES_ARTIFACTS, JsonNode(true));
+	army(attackerSideHero, {{"swordsman", 100}});
+	army(defenderSideHero, {{"swordsman", 5}});
+	giveArtifact(attackerSideHero, ArtifactID(7), ArtifactPosition::RIGHT_HAND);
+
+	gameHandler->battles->startBattle(attackerSideHero, defenderSideHero);
+	// whatever started the battle is over by the time the first action arrives
+	EXPECT_TRUE(server.battleResults.empty());
+	defend(battle()->getStack(battle()->battleActiveUnit()->unitId()));
+
+	ASSERT_EQ(server.battleResults.size(), 1U);
+	EXPECT_EQ(server.battleResults.front().result, EBattleResult::ESCAPE);
+	EXPECT_EQ(attackerSideHero->getArt(ArtifactPosition::RIGHT_HAND), nullptr);
+	ASSERT_EQ(defenderSideHero->artifactsInBackpack.size(), 1U);
+}
+
+TEST_F(ComputerBattleRulesTest, a_computer_orders_its_army_against_a_human)
+{
+	enable(EGameSettings::COMBAT_AI_ARRANGES_ARMY, JsonNode(true));
+	gameState()->getPlayerState(PlayerColor(1))->human = true;
+	army(attackerSideHero, {{"archer", 100}});
+	army(defenderSideHero, {{"swordsman", 30}});
+
+	gameHandler->battles->startBattle(attackerSideHero, defenderSideHero);
+
+	// the shooters are split into several stacks, none of them lost
+	EXPECT_GT(attackerSideHero->stacksCount(), 1);
+	EXPECT_EQ(total(attackerSideHero), 100);
+}
+
+TEST_F(ComputerBattleRulesTest, armies_stay_as_they_are_by_default)
+{
+	gameState()->getPlayerState(PlayerColor(1))->human = true;
+	army(attackerSideHero, {{"archer", 100}});
+	army(defenderSideHero, {{"swordsman", 30}});
+
+	gameHandler->battles->startBattle(attackerSideHero, defenderSideHero);
+
+	EXPECT_EQ(attackerSideHero->stacksCount(), 1);
+	EXPECT_TRUE(server.battleResults.empty());
 }
 
 }
