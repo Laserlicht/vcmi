@@ -18,7 +18,6 @@ namespace
 {
 constexpr int HALF_DISTANCE = 300;
 constexpr int OBJECTIVE_INCOME = 5000000;
-constexpr int OBJECTIVE_DANGER = -2500000;
 constexpr int INITIAL_DISTANCE = 1000;
 constexpr int DISTANCE_MARGIN = 200;
 constexpr int MAXIMUM_DISTANCE = 32000;
@@ -38,12 +37,17 @@ int influenceShare(int value, int cost, int near)
 	return product / (cost + HALF_DISTANCE - near);
 }
 
+bool acceptsDanger(int influence, int barrier, int danger)
+{
+	return danger <= LETHAL_CUTOFF && static_cast<long long>(influence) + barrier >= OBJECTIVE_INCOME;
+}
+
 int netValue(const NetInput & in, int factor)
 {
 	long long base = static_cast<long long>(in.influence) + in.barrier;
 	int danger = in.danger;
 	// lethal danger is accepted for an objective
-	if(danger <= LETHAL_CUTOFF && base >= OBJECTIVE_INCOME)
+	if(acceptsDanger(in.influence, in.barrier, danger))
 		danger = OBJECTIVE_DANGER;
 	if(base >= LETHAL_CUTOFF)
 		base += danger;

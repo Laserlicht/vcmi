@@ -21,6 +21,7 @@
 #include "lib/callback/CCallback.h"
 #include "lib/entities/artifact/CArtifactInstance.h"
 #include "lib/mapObjects/CGHeroInstance.h"
+#include "lib/mapObjects/CGTownInstance.h"
 
 namespace
 {
@@ -198,4 +199,127 @@ TEST_F(ClassicAdventureTest, puzzle_pieces_cover_the_whole_picture)
 	EXPECT_GT(known(24), 0);
 	EXPECT_LT(known(24), classicai::PUZZLE_WIDTH * classicai::PUZZLE_HEIGHT);
 }
+/// A strip of water from edge to edge, which only a spell or a boat crosses
+TinyH3M::TinyH3MBuilder & addChannel(TinyH3M::TinyH3MBuilder & map)
+{
+	for(int y = 0; y < 36; ++y)
+		map.terrain({8, y, 0}, TerrainId::WATER);
+	return map;
+}
+
+TEST_F(ClassicAdventureTest, flies_over_water_to_a_resource)
+{
+	auto map = builder();
+	addChannel(map)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 20}})
+		.heroPrimary(1, 1, 5, 10)
+		.heroSecondarySkills({{SecondarySkill::WISDOM, 3}})
+		.heroEquipped({{ArtifactPosition::SPELLBOOK, ArtifactID(ArtifactID::SPELLBOOK)}})
+		.heroSpells({SpellID(SpellID::decode("core:fly"))})
+		.resource({11, 5, 0}, GameResID(GameResID::WOOD), 7);
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	ASSERT_NE(hero, nullptr);
+	hero->setMovementPoints(2000);
+	hero->mana = 100;
+	const int before = gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD];
+	kingdom->updatePrices();
+
+	classicai::RouteRequest request;
+	request.hero = hero;
+	request.start = hero->visitablePos();
+	request.movement = 2000;
+	request.dayMovement = 2000;
+	const classicai::Routes routes(state, request);
+	const auto way = routes.route({11, 5, 0});
+	ASSERT_FALSE(way.empty());
+	EXPECT_TRUE(std::any_of(way.begin(), way.end(), [](const auto & entry) { return entry.second.transit; }));
+
+	for(int i = 0; i < 3 && gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD] == before; ++i)
+		explorer->moveOnce(*hero, true);
+
+	EXPECT_EQ(gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD], before + 7);
+	EXPECT_LT(hero->mana, 100);
+}
+
+TEST_F(ClassicAdventureTest, has_no_way_over_water_without_a_spell)
+{
+	auto map = builder();
+	addChannel(map).hero({5, 5, 0}, HeroTypeID(0), PLAYER);
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	ASSERT_NE(hero, nullptr);
+
+	classicai::RouteRequest request;
+	request.hero = hero;
+	request.start = hero->visitablePos();
+	request.movement = 2000;
+	request.dayMovement = 2000;
+	const classicai::Routes routes(state, request);
+
+	EXPECT_FALSE(routes.reached({11, 5, 0}));
+}
+
+TEST_F(ClassicAdventureTest, enemy_beside_a_monster_can_only_attack_it)
+{
+	auto map = builder();
+	map.hero({5, 5, 0}, HeroTypeID(0), PLAYER).monster({10, 5, 0}, CreatureID::ARCHER, 10);
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	ASSERT_NE(hero, nullptr);
+
+	// a corridor one tile wide leads past the monster
+	classicai::RouteRequest request;
+	request.hero = hero;
+	request.start = hero->visitablePos();
+	request.movement = 3000;
+	request.dayMovement = 3000;
+	request.enemy = true;
+	request.spells = false;
+	request.window = 8;
+	const classicai::Routes routes(state, request);
+
+	const int3 beside(9, 5, 0);
+	ASSERT_TRUE(routes.reached(beside));
+	EXPECT_TRUE(routes.reached({10, 5, 0}));
+	for(const int3 & tile : routes.discovered())
+		for(const auto & [step, node] : routes.route(tile))
+			if(node.previous >= 0 && step != int3(10, 5, 0))
+				EXPECT_NE(node.previous, routes.indexOf(beside)) << step.toString();
+}
+
+TEST_F(ClassicAdventureTest, recruits_into_the_visiting_hero)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER)
+		.hero({5, 10, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 1}});
+	start(std::move(map));
+	auto * hero = heroAt({5, 10, 0});
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(hero, nullptr);
+	ASSERT_NE(town, nullptr);
+	hero->setMovementPoints(2000);
+	classicai::RouteRequest request;
+	request.hero = hero;
+	request.start = hero->visitablePos();
+	request.movement = 2000;
+	request.dayMovement = 2000;
+	for(const auto & [tile, node] : classicai::Routes(state, request).route(town->visitablePos()))
+		state.cb->moveHero(hero, hero->convertFromVisitablePos(tile), false, EPathfindingLayer::LAND);
+	ASSERT_EQ(hero->getVisitedTown(), town);
+	town->creatures.resize(std::max<size_t>(town->creatures.size(), 1));
+	town->creatures[0] = {14, {CreatureID(CreatureID(0))}};
+	grantResources(PLAYER, GameResID(GameResID::GOLD), 50000);
+	kingdom->updatePrices();
+
+	kingdom->visitTown(*hero, *town);
+
+	// one archer, the recruits and whatever the town garrison held
+	EXPECT_GE(total(*hero), 15);
+	EXPECT_EQ(town->creatures[0].first, 0);
+	EXPECT_EQ(town->stacksCount(), 0);
+}
+
 }

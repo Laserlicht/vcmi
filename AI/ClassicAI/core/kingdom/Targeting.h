@@ -16,8 +16,13 @@ namespace classicai
 
 constexpr int LETHAL_CUTOFF = -500000000;
 constexpr int LETHAL_DANGER = -1000000000;
+/// Lethal danger is reduced to this where an objective is worth it
+constexpr int OBJECTIVE_DANGER = -2500000;
 
 /// How much of a prize of value `value` is felt at a tile reached from it at cost `cost`
+/// Whether a lethal danger is taken for the sake of an objective, which then stays for the tile
+bool acceptsDanger(int influence, int barrier, int danger);
+
 int influenceShare(int value, int cost, int near);
 
 struct NetInput

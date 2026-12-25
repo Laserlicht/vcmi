@@ -15,6 +15,8 @@
 #include "../../../../lib/CPlayerState.h"
 #include "../../../../lib/GameLibrary.h"
 #include "../../../../lib/RoadHandler.h"
+#include "../../../../lib/entities/building/CBuilding.h"
+#include "../../../../lib/entities/faction/CTown.h"
 #include "../../../../lib/TerrainHandler.h"
 #include "../../../../lib/callback/CCallback.h"
 #include "../../../../lib/gameState/CGameState.h"
@@ -65,11 +67,12 @@ Routes::Routes(AiState & state, const RouteRequest & searchRequest)
 	: state(state)
 	, request(searchRequest)
 	, size(state.cb->getMapSize())
-	, nodes(static_cast<size_t>(size.x) * size.y * size.z * 2)
+	, nodes(static_cast<size_t>(size.x) * size.y * size.z * LAYERS)
 {
 	options = std::make_unique<PathfinderOptions>(state.game());
 	helper = std::make_unique<CPathfinderHelper>(state.game(), request.hero, *options);
 	helper->updateTurnInfo(0);
+	findSpells();
 	run();
 }
 
@@ -77,12 +80,12 @@ Routes::~Routes() = default;
 
 int Routes::indexOf(const int3 & tile) const
 {
-	return ((tile.z * size.y + tile.y) * size.x + tile.x) * 2;
+	return ((tile.z * size.y + tile.y) * size.x + tile.x) * LAYERS;
 }
 
 int3 Routes::tileOf(int node) const
 {
-	const int flat = node / 2;
+	const int flat = node / LAYERS;
 	return int3(flat % size.x, flat / size.x % size.y, flat / size.x / size.y);
 }
 
@@ -152,11 +155,18 @@ void Routes::offer(int from, const int3 & to, bool boat, StepKind step, int cost
 	// a step that costs more than what is left starts a new day, the rest is lost
 	next.movement = newDay ? request.dayMovement - cost : origin.movement - cost;
 	next.movement = std::max(0, next.movement);
+	next.flying = origin.flying && !newDay;
+	next.waterWalking = origin.waterWalking && !newDay;
+	insert(indexOf(to) + (boat ? 1 : 0), next, to);
+}
 
-	const int tileDanger = request.danger ? (*request.danger)[indexOf(to) / 2] : 0;
+void Routes::insert(int index, RouteNode next, const int3 & to)
+{
+	const RouteNode & origin = nodes[next.previous];
+	const int tileDanger = request.danger ? (*request.danger)[indexOf(to) / LAYERS] : 0;
 	if(next.realCost > request.movement)
 	{
-		next.danger = origin.realCost > request.movement ? std::min(origin.danger, tileDanger) : std::min(origin.danger, tileDanger);
+		next.danger = std::min(origin.danger, tileDanger);
 		if(next.danger <= LETHAL_CUTOFF)
 			return;
 	}
@@ -164,7 +174,6 @@ void Routes::offer(int from, const int3 & to, bool boat, StepKind step, int cost
 		next.danger = tileDanger;
 	next.key = next.barrier + (next.realCost > request.movement ? next.danger : 0);
 
-	const int index = indexOf(to) + (boat ? 1 : 0);
 	RouteNode & present = nodes[index];
 	const bool improves = !present.reached || next.key > present.key || (next.key == present.key && next.adjustedCost < present.adjustedCost);
 	if(!improves)
@@ -176,9 +185,10 @@ void Routes::offer(int from, const int3 & to, bool boat, StepKind step, int cost
 			return;
 	}
 
+	const int base = indexOf(to);
 	if(present.reached)
 		queue.erase({-present.key, present.adjustedCost, index});
-	else if(!nodes[index ^ 1].reached)
+	else if(!next.transit && !nodes[base].reached && !nodes[base + 1].reached)
 		order.push_back(to);
 	present = next;
 
@@ -275,12 +285,8 @@ void Routes::walk(int from)
 		const int3 guard = game.guardingCreaturePosition(to);
 		if(guard.isValid() && guard != to && guard != request.removed && !request.ignoreGuards)
 		{
-			if(request.enemy)
-			{
-				// from there only the monster itself can be entered
-				holds = true;
-			}
-			else
+			// an enemy may go on, but only onto the monster: see the check below
+			if(!request.enemy)
 			{
 				const CGObjectInstance * monster = objectAt(game, guard, request.hero);
 				if(monster && paid != monster->id && request.guardValue)
@@ -325,6 +331,9 @@ void Routes::teleports(int from)
 	const CGameState & game = state.game();
 	const RouteNode origin = nodes[from];
 	const int3 source = tileOf(from);
+	const int3 watched = game.guardingCreaturePosition(source);
+	if(request.enemy && watched.isValid() && watched != source && source != request.start)
+		return;
 	const CGObjectInstance * object = objectAt(game, source, request.hero);
 	if(!object || origin.step == StepKind::TELEPORT)
 		return;
@@ -338,6 +347,29 @@ void Routes::teleports(int from)
 		const bool whirlpool = object->ID == Obj::WHIRLPOOL;
 		const bool first = origin.previous < 0;
 		int number = 0;
+
+		// which exit is taken is left to chance, so the worst guard of all of them counts
+		int exitGuard = 0;
+		ObjectInstanceID paid = origin.paidGuard;
+		if((whirlpool || object->ID == Obj::MONOLITH_ONE_WAY_ENTRANCE) && !request.enemy && !request.ignoreGuards && request.guardValue)
+			for(const ObjectInstanceID & id : exits)
+			{
+				const CGObjectInstance * exit = game.getObjInstance(id);
+				if(!exit || id == object->id)
+					continue;
+				const int3 guard = game.guardingCreaturePosition(exit->visitablePos());
+				const CGObjectInstance * monster = guard.isValid() ? objectAt(game, guard, request.hero) : nullptr;
+				if(!monster || monster->id == origin.paidGuard)
+					continue;
+				const int value = request.guardValue(monster);
+				if(value <= LETHAL_CUTOFF)
+					return;
+				if(value < exitGuard)
+				{
+					exitGuard = value;
+					paid = monster->id;
+				}
+			}
 		for(const ObjectInstanceID & id : exits)
 		{
 			const CGObjectInstance * exit = game.getObjInstance(id);
@@ -350,22 +382,150 @@ void Routes::teleports(int from)
 			const int surcharge = (whirlpool ? WHIRLPOOL_SURCHARGE : TELEPORT_SURCHARGE) * std::max(0, count - 1)
 				+ (first ? START_TELEPORT_SURCHARGE : 0);
 			const int barrier = whirlpool ? -500 * ++number : 0;
-			offer(from, to, origin.boat, StepKind::TELEPORT, 0, object->ID == Obj::SUBTERRANEAN_GATE ? 0 : surcharge, barrier, false, false, object->id.getNum(), origin.paidGuard);
+			offer(from, to, origin.boat, StepKind::TELEPORT, 0, object->ID == Obj::SUBTERRANEAN_GATE ? 0 : surcharge, barrier + exitGuard, false, false, object->id.getNum(), paid);
 		}
 	}
 
-	// gates between Inferno towns
+	// gates between Inferno towns, missing ones are built on the way if they can be paid
 	if(const auto * town = dynamic_cast<const CGTownInstance *>(object))
 	{
-		if(!town->hasBuilt(BuildingSubID::CASTLE_GATE) || town->getOwner() != state.player)
+		if(town->getOwner() != state.player)
+			return;
+		const auto missing = [this](const CGTownInstance & gate) -> const CBuilding *
+		{
+			for(const auto & [id, building] : gate.getTown()->buildings)
+				if(building->subId == BuildingSubID::CASTLE_GATE)
+					return gate.hasBuilt(id) || !request.spells || state.cb->canBuildStructure(&gate, id) != EBuildingState::ALLOWED ? nullptr : building.get();
+			return nullptr;
+		};
+		const CBuilding * here = missing(*town);
+		if(!town->hasBuilt(BuildingSubID::CASTLE_GATE) && !here)
 			return;
 		for(const CGTownInstance * other : state.self().getTowns())
 		{
-			if(other == town || !other->hasBuilt(BuildingSubID::CASTLE_GATE) || other->getVisitingHero())
+			if(other == town || other->getVisitingHero())
 				continue;
-			offer(from, other->visitablePos(), false, StepKind::CASTLE_GATE, 0, 0, 0, false, false, other->id.getNum(), origin.paidGuard);
+			const CBuilding * there = missing(*other);
+			if(!other->hasBuilt(BuildingSubID::CASTLE_GATE) && !there)
+				continue;
+			ResourceSet price;
+			for(const CBuilding * building : {here, there})
+				if(building)
+					price += building->resources;
+			if(!state.self().resources.canAfford(price))
+				continue;
+			int value = 0;
+			for(int r = 0; r < 7; ++r)
+				value += static_cast<int>(price[GameResID(r)] * state.prices.price[r]);
+			offer(from, other->visitablePos(), false, StepKind::CASTLE_GATE, 0, 0, -value, false, false, other->id.getNum(), origin.paidGuard);
 		}
 	}
+}
+
+void Routes::offerStep(int from, const int3 & to, RouteNode next, int cost, int surcharge)
+{
+	const RouteNode & origin = nodes[from];
+	// no new day begins while the hero is over an obstacle
+	if(cost > origin.movement)
+		return;
+	next.reached = true;
+	next.previous = from;
+	next.realCost = origin.realCost + cost;
+	next.adjustedCost = origin.adjustedCost + cost + surcharge;
+	next.barrier = origin.barrier;
+	next.movement = origin.movement - cost;
+	next.paidGuard = origin.paidGuard;
+	insert(indexOf(to) + (next.transit ? 2 : 0), next, to);
+}
+
+void Routes::findSpells()
+{
+	const CGHeroInstance * hero = request.hero;
+	// over water the higher mastery wins, Water Walk on ties
+	if(hero->hasSpellbook())
+		for(const SpellID & id : hero->getSpellsInSpellbook())
+		{
+			const CSpell * spell = id.toSpell();
+			const TravelSpell kind = travelSpell(*spell);
+			if((kind != TravelSpell::FLY && kind != TravelSpell::WATER_WALK) || hero->mana < hero->getSpellCost(spell) + MANA_RESERVE
+				|| !hero->canCastThisSpell(spell))
+				continue;
+			(kind == TravelSpell::FLY ? fly : walkOnWater) = spell;
+		}
+	wings = hero->hasBonusOfType(BonusType::FLYING_MOVEMENT);
+	boots = hero->hasBonusOfType(BonusType::WATER_WALKING);
+}
+
+void Routes::spellSteps(int from)
+{
+	const CGameState & game = state.game();
+	const RouteNode origin = nodes[from];
+	const CGHeroInstance * hero = request.hero;
+	if(origin.boat || (origin.holds && !origin.transit))
+		return;
+
+	if(!fly && !walkOnWater && !wings && !boots && !origin.transit)
+		return;
+
+	const int3 source = tileOf(from);
+	for(int dy = -1; dy <= 1; ++dy)
+		for(int dx = -1; dx <= 1; ++dx)
+		{
+			const int3 to = source + int3(dx, dy, 0);
+			if((dx == 0 && dy == 0) || !state.cb->isInTheMap(to))
+				continue;
+			const TerrainTile * tile = game.getTile(to);
+			if(!tile || tile->getTerrain()->isRock())
+				continue;
+			const bool water = tile->isWater();
+			const bool standable = !water && !tile->blocked() && !tile->visitable() && tile->entrableTerrain();
+			if(standable && !origin.transit)
+				continue; // an ordinary step
+
+			const bool mayFly = origin.flying || wings || (fly && !origin.waterWalking);
+			const bool mayWalk = water && !tile->visitable() && (origin.waterWalking || boots || (walkOnWater && !origin.flying));
+			if(!standable && !water && !mayFly)
+				continue;
+			if(water && !mayFly && !mayWalk)
+				continue;
+
+			bool useFly = mayFly;
+			if(water && mayWalk && mayFly && !origin.flying)
+				useFly = !boots && fly && walkOnWater && hero->getSpellSchoolLevel(fly) > hero->getSpellSchoolLevel(walkOnWater);
+			if(origin.transit)
+				useFly = origin.flying;
+			if(origin.transit && !useFly && !water && !standable)
+				continue;
+
+			const CSpell * spell = useFly ? fly : walkOnWater;
+			const int mastery = spell ? std::clamp<int>(hero->getSpellSchoolLevel(spell), 0, 3) : 3;
+			static constexpr std::array<int, 4> COST = {140, 140, 120, 100};
+			const int cost = dx != 0 && dy != 0 ? static_cast<int>(COST[mastery] * 1.41421) : COST[mastery];
+			const bool active = useFly ? origin.flying || wings : origin.waterWalking || boots;
+
+			RouteNode next;
+			next.step = useFly ? StepKind::FLY : StepKind::WATER_WALK;
+			next.flying = useFly;
+			next.waterWalking = !useFly;
+			next.source = spell ? spell->getId().getNum() : -1;
+			const int surcharge = active ? 0 : SPELL_SURCHARGE;
+
+			const CGObjectInstance * object = objectAt(game, to, hero);
+			if(standable)
+				offerStep(from, to, next, cost, surcharge);
+			else
+			{
+				next.transit = true;
+				offerStep(from, to, next, cost, surcharge);
+				// a flyer may also stop on an object
+				if(useFly && object && tile->visitable())
+				{
+					next.transit = false;
+					next.holds = true;
+					offerStep(from, to, next, cost, surcharge);
+				}
+			}
+		}
 }
 
 void Routes::travelSpells(int from)
@@ -435,41 +595,6 @@ void Routes::travelSpells(int from)
 						SPELL_SURCHARGE + DOOR_TILE_SURCHARGE * std::max(std::abs(dx), std::abs(dy)), 0, false, false, id.getNum(), origin.paidGuard);
 				}
 		}
-		else if(kind == TravelSpell::FLY || kind == TravelSpell::WATER_WALK)
-		{
-			// cross obstacles or water in a straight hop to the next tile that can be stood on
-			const bool fly = kind == TravelSpell::FLY;
-			const int mastery = std::clamp<int>(hero->getSpellSchoolLevel(spell), 0, 3);
-			static constexpr std::array<int, 4> COST = {140, 140, 120, 100};
-			for(int direction = 0; direction < 8; ++direction)
-			{
-				static constexpr std::array<int, 8> DX = {0, 1, 1, 1, 0, -1, -1, -1};
-				static constexpr std::array<int, 8> DY = {-1, -1, 0, 1, 1, 1, 0, -1};
-				int3 to = source;
-				int cost = 0;
-				for(int length = 1; length <= 6; ++length)
-				{
-					to += int3(DX[direction], DY[direction], 0);
-					if(!state.cb->isInTheMap(to))
-						break;
-					const TerrainTile * tile = game.getTile(to);
-					if(!tile)
-						break;
-					cost += direction % 2 ? static_cast<int>(COST[mastery] * 1.41421) : COST[mastery];
-					const bool stop = !tile->isWater() && !tile->blocked() && !tile->visitable() && tile->entrableTerrain();
-					if(stop && length == 1)
-						break; // an ordinary step
-					if(stop)
-					{
-						if(cost <= origin.movement)
-							offer(from, to, false, fly ? StepKind::FLY : StepKind::WATER_WALK, cost, SPELL_SURCHARGE, 0, false, false, id.getNum(), origin.paidGuard);
-						break;
-					}
-					if(!fly && !tile->isWater())
-						break;
-				}
-			}
-		}
 		else if(kind == TravelSpell::SUMMON_BOAT)
 		{
 			for(int dy = -1; dy <= 1; ++dy)
@@ -514,6 +639,24 @@ void Routes::travelSpells(int from)
 			bool built = false;
 			for(const CGTownInstance * town : state.self().getTowns())
 				built = built || (town->hasBuilt(BuildingID::SHIPYARD) && build(town));
+			for(const CGTownInstance * town : state.self().getTowns())
+			{
+				const auto dock = town->getTown()->buildings.find(BuildingID::SHIPYARD);
+				if(built || town->hasBuilt(BuildingID::SHIPYARD) || dock == town->getTown()->buildings.end() || town->bestLocation() != to
+					|| state.cb->canBuildStructure(town, BuildingID::SHIPYARD) != EBuildingState::ALLOWED)
+					continue;
+				// the dock and the boat have to be paid together
+				ResourceSet price;
+				town->getBoatCost(price);
+				price += dock->second->resources;
+				if(!state.self().resources.canAfford(price))
+					continue;
+				int value = 0;
+				for(int r = 0; r < 7; ++r)
+					value += static_cast<int>(price[GameResID(r)] * state.prices.price[r]);
+				offer(from, to, true, StepKind::BUILD_BOAT, origin.movement, SPELL_SURCHARGE, -value, false, false, town->id.getNum(), origin.paidGuard);
+				built = true;
+			}
 			for(const CGObjectInstance * owned : state.self().getOwnedObjects())
 				if(!built && owned->ID == Obj::SHIPYARD)
 					built = build(owned);
@@ -524,13 +667,21 @@ void Routes::expand(int from)
 {
 	const RouteNode & origin = nodes[from];
 	const bool start = origin.previous < 0;
+	if(origin.transit)
+	{
+		spellSteps(from);
+		return;
+	}
 	if(!start && origin.holds)
 		return;
 	walk(from);
 	if(!request.noTeleports)
 		teleports(from);
 	if(request.spells && !request.enemy && !request.ignoreGuards)
+	{
+		spellSteps(from);
 		travelSpells(from);
+	}
 }
 
 void Routes::run()

@@ -96,7 +96,7 @@ TravelSpell travelSpell(const CSpell & spell)
 		return TravelSpell::DIMENSION_DOOR;
 	if(type == "townPortal")
 		return TravelSpell::TOWN_PORTAL;
-	for(const auto & [name, bonus] : effect["bonus"].Struct())
+	for(const auto & [name, bonus] : effect["bonuses"].Struct())
 	{
 		if(bonus["type"].String() == "FLYING_MOVEMENT")
 			return TravelSpell::FLY;
@@ -418,22 +418,27 @@ int Values::plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, i
 	// Sorcery, specialties and orbs as the game applies them
 	input.damageFactor = static_cast<double>(hero.getSpellBonus(&spell, 1000, nullptr)) / 1000;
 
-	std::vector<int> stacks;
+	// how much of the spell reaches each stack
+	const auto reaches = [&hero, &spell](const SlotID & slot)
+	{
+		return quickbattle::spellShare(*hero.Slots().at(slot), spell);
+	};
+
+	// by value, an immune stack still takes up its place
+	std::vector<std::pair<int, double>> ranked;
 	for(const auto & [slot, stack] : hero.Slots())
-		stacks.push_back(static_cast<int>(std::min<long long>(static_cast<long long>(stack->getCreature()->getAIValue()) * stack->getCount(), 100000000)));
-	std::sort(stacks.rbegin(), stacks.rend());
+		ranked.emplace_back(static_cast<int>(std::min<long long>(static_cast<long long>(stack->getCreature()->getAIValue()) * stack->getCount(), 100000000)), reaches(slot));
+	std::sort(ranked.begin(), ranked.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
+	std::vector<int> stacks;
+	for(const auto & [value, share] : ranked)
+		stacks.push_back(share > 0 ? value : 0);
 
 	if(input.spellClass == SpellClass::MASS_DAMAGE)
 	{
 		// only the part of the army the spell spares counts
 		long long spared = 0;
 		for(const auto & [slot, stack] : hero.Slots())
-		{
-			const bool undead = stack->hasBonusOfType(BonusType::UNDEAD);
-			const bool hit = spell.getId() == SpellID::ARMAGEDDON || (spell.getId() == SpellID::DESTROY_UNDEAD ? undead : !undead);
-			if(!hit)
-				spared += static_cast<long long>(stack->getCreature()->getAIValue()) * stack->getCount();
-		}
+			spared += static_cast<long long>(static_cast<double>(stack->getCreature()->getAIValue()) * stack->getCount() * (1 - reaches(slot)));
 		if(spared == 0)
 			return 0;
 		const int whole = input.army;

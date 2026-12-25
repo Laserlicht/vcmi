@@ -14,6 +14,8 @@
 #include "../../../../lib/CPlayerState.h"
 #include "../../../../lib/StartInfo.h"
 #include "../../../../lib/GameLibrary.h"
+#include "../../../../lib/entities/building/CBuilding.h"
+#include "../../../../lib/entities/faction/CTown.h"
 #include "../../../../lib/callback/CCallback.h"
 #include "../../../../lib/entities/artifact/CArtifact.h"
 #include "../../../../lib/gameState/CGameState.h"
@@ -428,6 +430,7 @@ Choice Explorer::choose(const CGHeroInstance & hero, int limit, bool spells, con
 		}
 	}
 
+	std::set<int3> accepted;
 	for(const Destination & prize : prizes)
 	{
 		const auto way = routes.route(prize.tile);
@@ -464,6 +467,10 @@ Choice Explorer::choose(const CGHeroInstance & hero, int limit, bool spells, con
 					input.monsterValue = guardValue(hero, *monster);
 			}
 		}
+		if(accepted.count(where))
+			input.danger = std::max(input.danger, OBJECTIVE_DANGER);
+		else if(acceptsDanger(input.influence, input.barrier, input.danger))
+			accepted.insert(where);
 		input.currentTarget = memory.target == prize.tile;
 		const int net = netValue(input, 75 + state.random->range(1, 25));
 
@@ -523,6 +530,15 @@ bool Explorer::step(const CGHeroInstance & hero, const int3 & tile, const RouteN
 		const auto * town = dynamic_cast<const CGTownInstance *>(state.game().getObjInstance(ObjectInstanceID(node.source)));
 		if(town)
 		{
+			// gates planned into the route are built first
+			for(const CGTownInstance * gate : {hero.getVisitedTown(), town})
+				if(gate)
+					for(const auto & [id, building] : gate->getTown()->buildings)
+						if(building->subId == BuildingSubID::CASTLE_GATE && !gate->hasBuilt(id))
+						{
+							state.cb->buildBuilding(gate, id);
+							afterAction();
+						}
 			state.cb->teleportHero(&hero, town);
 			afterAction();
 		}
@@ -558,6 +574,11 @@ bool Explorer::step(const CGHeroInstance & hero, const int3 & tile, const RouteN
 	case StepKind::BUILD_BOAT:
 	{
 		const auto * object = state.game().getObjInstance(ObjectInstanceID(node.source));
+		if(const auto * dock = dynamic_cast<const CGTownInstance *>(object); dock && !dock->hasBuilt(BuildingID::SHIPYARD))
+		{
+			state.cb->buildBuilding(dock, BuildingID::SHIPYARD);
+			afterAction();
+		}
 		if(const auto * shipyard = dynamic_cast<const IShipyard *>(object))
 		{
 			state.cb->buildBoat(shipyard);
@@ -619,7 +640,9 @@ bool Explorer::step(const CGHeroInstance & hero, const int3 & tile, const RouteN
 			keepLoot = true;
 		if(const auto * dwelling = dynamic_cast<const CGDwelling *>(objectAt(next, &hero)); dwelling && dwelling->ID != Obj::TOWN)
 			kingdom.tradeForRecruits(*dwelling);
-		state.cb->moveHero(&hero, hero.convertFromVisitablePos(next), false, layer);
+		if(node.transit)
+			layer = node.flying ? EPathfindingLayer::AIR : EPathfindingLayer::WATER;
+		state.cb->moveHero(&hero, hero.convertFromVisitablePos(next), node.transit, layer);
 		afterAction();
 		if(!state.owns(hero.id))
 			return false;
@@ -661,6 +684,19 @@ void Explorer::walk(const CGHeroInstance & hero, Choice choice, int limit)
 			const auto & [tile, node] = way[i];
 			if(hero.movementPointsRemaining() <= 0 && node.step != StepKind::TOWN_PORTAL)
 				return;
+			if(node.transit && (i == 0 || !way[i - 1].second.transit))
+			{
+				size_t landing = i;
+				while(landing < way.size() && way[landing].second.transit)
+					++landing;
+				const int before = i == 0 ? 0 : way[i - 1].second.realCost;
+				if(landing == way.size() || way[landing].second.realCost - before > hero.movementPointsRemaining())
+				{
+					if(i == 0)
+						state.memory(&hero).asleep = true;
+					return;
+				}
+			}
 			const DoorJump jump = doorJump(hero, way, i, choice.tile);
 			if(jump != DoorJump::NONE)
 				return;
@@ -676,7 +712,7 @@ void Explorer::walk(const CGHeroInstance & hero, Choice choice, int limit)
 			if(following.realCost - node.realCost > hero.movementPointsRemaining())
 				return;
 			// look again from a tile the hero can stop on
-			if(!objectAt(hero.visitablePos(), &hero) && hero.movementPointsRemaining() >= 100 && !choice.candidate.critical)
+			if(!node.transit && !objectAt(hero.visitablePos(), &hero) && hero.movementPointsRemaining() >= 100 && !choice.candidate.critical)
 			{
 				bool reached = false;
 				const Choice again = choose(hero, look, false, choice, reached);

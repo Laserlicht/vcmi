@@ -51,13 +51,9 @@ Not every quirk and constant has a test of its own.
   The unscaled silo gold is not special cased.
 - Objects that the specification does not name are valued by the rewards their configuration would give.
 - A route is planned with the game pathfinding costs; a step the game would reject ends the walk.
-- Route search (10.2): Fly and Water Walk are planned as straight hops instead of a second layer of tiles.
-  Missing Castle Gates are not planned to be built, a boat is only built at a standing shipyard, and guards
-  at the exits of one-way monoliths are not charged.
-- Enemy view (10.1): a tile next to a monster ends the enemy path instead of leading onto the monster.
-- Target choice (10.5): the reduced lethal danger of an objective does not carry over to later destinations.
-- Spell value (12.3): enchantments count every stack, also immune ones; mass damage spares a stack only
-  as a whole.
+- A boat is only built where the game allows it: at a shipyard or at a town dock that can be built. The
+  priced sites without a shipyard of 10.2 do not exist.
+- Diagonal costs, boarding, directions of entry and guard zones are those of the VCMI pathfinder.
 - VCMI has no artifacts that are sold or need a skill, so their values of 11 are not used.
 
 ## Deviations because VCMI rules apply
@@ -94,7 +90,8 @@ All default to the behaviour of VCMI. The values of the specification are:
 
 ## Tests
 
-`ClassicAdventureTest` in `vcmitest` covers equipping, exchanging, walking and the puzzle images. Most of the
+`ClassicAdventureTest` in `vcmitest` covers equipping, exchanging, walking, flying over water, the enemy view,
+recruiting on a town visit and the puzzle images. Most of the
 kingdom AI adapter has no test of its own; it was run in headless games of computer players.
 
 `classicaitest` covers the rules without the game. `ClassicBattleAITest` and `ComputerBattleRulesTest` in

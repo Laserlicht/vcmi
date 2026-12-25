@@ -14,6 +14,7 @@
 #include <functional>
 
 class CPathfinderHelper;
+class CSpell;
 struct PathfinderOptions;
 
 namespace classicai
@@ -38,6 +39,9 @@ struct RouteNode
 	bool reached = false;
 	bool holds = false; ///< the hero cannot go on from here
 	bool boat = false;
+	bool transit = false; ///< crossing by spell, the hero cannot stop on this tile
+	bool flying = false;
+	bool waterWalking = false;
 	StepKind step = StepKind::WALK;
 	int realCost = 0;
 	int adjustedCost = 0; ///< real cost plus surcharges, the price of a destination
@@ -77,7 +81,7 @@ class Routes
 public:
 	Routes(AiState & state, const RouteRequest & request);
 
-	const RouteNode & node(const int3 & tile) const; ///< the better of the two layers
+	const RouteNode & node(const int3 & tile) const; ///< the better of the two layers the hero can stop in
 	bool reached(const int3 & tile) const { return node(tile).reached; }
 	/// Tiles in the order of their first discovery
 	const std::vector<int3> & discovered() const { return order; }
@@ -93,19 +97,29 @@ private:
 	AiState & state;
 	RouteRequest request;
 	int3 size;
-	std::vector<RouteNode> nodes; ///< two layers per tile
+	static constexpr int LAYERS = 3; ///< on land, in a boat, in transit
+	std::vector<RouteNode> nodes;
 	std::vector<int3> order;
 	std::set<std::tuple<int, int, int>> queue; ///< negated key, adjusted cost, node
 	bool hitLimit = false;
+	const CSpell * fly = nullptr; ///< castable now
+	const CSpell * walkOnWater = nullptr;
+	bool wings = false;
+	bool boots = false;
 
 	std::unique_ptr<CPathfinderHelper> helper;
 	std::unique_ptr<PathfinderOptions> options;
 
 	int3 tileOf(int node) const;
+	void findSpells();
 	void run();
 	void expand(int from);
 	void offer(int from, const int3 & to, bool boat, StepKind step, int cost, int surcharge, int barrier, bool newDay, bool holds, int source, ObjectInstanceID paid);
 	void walk(int from);
+	/// Steps that need Fly or Water Walk: over obstacles and water, and on from there
+	void spellSteps(int from);
+	void offerStep(int from, const int3 & to, RouteNode next, int cost, int surcharge);
+	void insert(int index, RouteNode next, const int3 & to);
 	void teleports(int from);
 	void travelSpells(int from);
 	int stepCost(const int3 & from, const int3 & to, bool boat, int movement) const;
