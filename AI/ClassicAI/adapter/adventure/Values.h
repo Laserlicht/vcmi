@@ -59,7 +59,8 @@ public:
 
 	// ---- spells, skills, artifacts ----
 	int bestSpell(const CGHeroInstance & hero, int power, int duration, int mana) const;
-	int plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, int power, int duration, int mana) const;
+	/// `school` is the mastery to assume, -1 for the one of the hero
+	int plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, int power, int duration, int mana, int school = -1) const;
 	int spellWorth(const CGHeroInstance & hero, const CSpell & spell) const;
 	int learningValue(const CGHeroInstance & hero, const SpellID & spell) const;
 	SkillHero skillHero(const CGHeroInstance & hero) const;

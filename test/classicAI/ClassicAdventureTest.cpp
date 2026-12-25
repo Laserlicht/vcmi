@@ -22,6 +22,7 @@
 #include "lib/entities/artifact/CArtifactInstance.h"
 #include "lib/mapObjects/CGHeroInstance.h"
 #include "lib/mapObjects/CGTownInstance.h"
+#include "lib/mapping/CMapHeader.h"
 
 namespace
 {
@@ -75,6 +76,19 @@ protected:
 	{
 		visitor.setMovementPoints(1500);
 		state.cb->moveHero(&visitor, visitor.convertFromVisitablePos(other.visitablePos()), false, EPathfindingLayer::LAND);
+	}
+
+	/// Walks the hero into the town
+	void enter(CGHeroInstance & hero, const CGTownInstance & town)
+	{
+		hero.setMovementPoints(2000);
+		classicai::RouteRequest request;
+		request.hero = &hero;
+		request.start = hero.visitablePos();
+		request.movement = 2000;
+		request.dayMovement = 2000;
+		for(const auto & [tile, node] : classicai::Routes(state, request).route(town.visitablePos()))
+			state.cb->moveHero(&hero, hero.convertFromVisitablePos(tile), false, EPathfindingLayer::LAND);
 	}
 
 	static ArtifactID worn(const CGHeroInstance & hero, const ArtifactPosition & slot)
@@ -301,13 +315,7 @@ TEST_F(ClassicAdventureTest, recruits_into_the_visiting_hero)
 	ASSERT_NE(hero, nullptr);
 	ASSERT_NE(town, nullptr);
 	hero->setMovementPoints(2000);
-	classicai::RouteRequest request;
-	request.hero = hero;
-	request.start = hero->visitablePos();
-	request.movement = 2000;
-	request.dayMovement = 2000;
-	for(const auto & [tile, node] : classicai::Routes(state, request).route(town->visitablePos()))
-		state.cb->moveHero(hero, hero->convertFromVisitablePos(tile), false, EPathfindingLayer::LAND);
+	enter(*hero, *town);
 	ASSERT_EQ(hero->getVisitedTown(), town);
 	town->creatures.resize(std::max<size_t>(town->creatures.size(), 1));
 	town->creatures[0] = {14, {CreatureID(CreatureID(0))}};
@@ -320,6 +328,121 @@ TEST_F(ClassicAdventureTest, recruits_into_the_visiting_hero)
 	EXPECT_GE(total(*hero), 15);
 	EXPECT_EQ(town->creatures[0].first, 0);
 	EXPECT_EQ(town->stacksCount(), 0);
+}
+
+TEST_F(ClassicAdventureTest, jumps_over_water_with_dimension_door)
+{
+	auto map = builder();
+	addChannel(map)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 20}})
+		.heroPrimary(1, 1, 5, 10)
+		.heroSecondarySkills({{SecondarySkill::WISDOM, 3}})
+		.heroEquipped({{ArtifactPosition::SPELLBOOK, ArtifactID(ArtifactID::SPELLBOOK)}})
+		.heroSpells({SpellID(SpellID::decode("core:dimensionDoor"))})
+		.resource({11, 5, 0}, GameResID(GameResID::WOOD), 7);
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	ASSERT_NE(hero, nullptr);
+	hero->setMovementPoints(2000);
+	hero->mana = 100;
+	const int before = gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD];
+	kingdom->updatePrices();
+
+	for(int i = 0; i < 4 && gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD] == before; ++i)
+		explorer->moveOnce(*hero, true);
+
+	EXPECT_EQ(gameState()->getPlayerState(PLAYER)->resources[EGameResID::WOOD], before + 7);
+	EXPECT_LT(hero->mana, 100);
+}
+
+TEST_F(ClassicAdventureTest, a_weaker_hero_guards_the_town_to_be_held)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroPrimary(1, 1, 1, 1)
+		.hero({6, 5, 0}, HeroTypeID(1), PLAYER)
+		.heroPrimary(5, 5, 5, 5);
+	start(std::move(map));
+	auto * weak = heroAt({5, 5, 0});
+	auto * strong = heroAt({6, 5, 0});
+	const auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(weak, nullptr);
+	ASSERT_NE(strong, nullptr);
+	ASSERT_NE(town, nullptr);
+	EXPECT_FALSE(classicai::guardsObjective(state, *weak, *town));
+
+	TriggeredEvent victory;
+	victory.effect.type = EventEffect::VICTORY;
+	EventCondition condition(EventCondition::CONTROL);
+	condition.objectID = town->id;
+	victory.trigger = EventExpression(condition);
+	gameState()->getMap().triggeredEvents = {victory};
+	// nobody guards on the easiest level
+	gameState()->getStartInfo()->difficulty = 2;
+
+	EXPECT_TRUE(classicai::guardsObjective(state, *weak, *town));
+	// the strongest hero stays free
+	EXPECT_FALSE(classicai::guardsObjective(state, *strong, *town));
+}
+
+TEST_F(ClassicAdventureTest, studies_at_the_magic_university)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CONFLUX, PLAYER)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 100}})
+		.heroPrimary(1, 1, 5, 5)
+		.heroEquipped({{ArtifactPosition::SPELLBOOK, ArtifactID(ArtifactID::SPELLBOOK)}})
+		.heroSpells({SpellID(SpellID::decode("core:magicArrow"))});
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(hero, nullptr);
+	ASSERT_NE(town, nullptr);
+	town->addBuilding(BuildingID(BuildingID::SPECIAL_2));
+	grantResources(PLAYER, GameResID(GameResID::GOLD), 50000);
+	kingdom->updatePrices();
+	values->refresh(*hero);
+	// the server sells to the visiting hero only
+	enter(*hero, *town);
+	ASSERT_EQ(hero->getVisitedTown(), town);
+	const size_t before = hero->secSkills.size();
+
+	kingdom->study(*town, *hero);
+
+	EXPECT_GT(hero->secSkills.size(), before);
+}
+
+TEST_F(ClassicAdventureTest, builds_the_academy_for_an_army_that_profits_from_it)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::DUNGEON, PLAYER)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 3000}});
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(hero, nullptr);
+	ASSERT_NE(town, nullptr);
+	hero->setMovementPoints(1500);
+	for(const int resource : {0, 1, 2, 3, 4, 5, 6})
+		grantResources(PLAYER, GameResID(resource), resource == GameResID::GOLD ? 100000 : 100);
+	kingdom->updatePrices();
+	values->refresh(*hero);
+	enter(*hero, *town);
+	ASSERT_EQ(hero->getVisitedTown(), town);
+	hero->setMovementPoints(1500);
+	// guild and dwellings stand already, or one of them would take the one building of the day
+	town->addBuilding(BuildingID(BuildingID::MAGES_GUILD_1));
+	for(int level = 0; level < 7; ++level)
+		town->addBuilding(BuildingID::getDwellingFromLevel(level, 0));
+	ASSERT_FALSE(town->hasBuilt(BuildingID::SPECIAL_4));
+
+	kingdom->visitTown(*hero, *town);
+
+	EXPECT_TRUE(town->hasBuilt(BuildingID::SPECIAL_4));
 }
 
 }

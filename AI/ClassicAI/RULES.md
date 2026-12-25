@@ -91,7 +91,7 @@ All default to the behaviour of VCMI. The values of the specification are:
 ## Tests
 
 `ClassicAdventureTest` in `vcmitest` covers equipping, exchanging, walking, flying over water, the enemy view,
-recruiting on a town visit and the puzzle images. Most of the
+recruiting on a town visit, Dimension Door, guarding a town, studying, special buildings and the puzzle images. Most of the
 kingdom AI adapter has no test of its own; it was run in headless games of computer players.
 
 `classicaitest` covers the rules without the game. `ClassicBattleAITest` and `ComputerBattleRulesTest` in

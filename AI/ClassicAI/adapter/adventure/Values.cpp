@@ -398,12 +398,12 @@ int Values::monsterValue(const CGHeroInstance & hero, const CreatureID & id, int
 
 // ---- spells -----------------------------------------------------------------------------------
 
-int Values::plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, int power, int duration, int mana) const
+int Values::plainSpellWorth(const CGHeroInstance & hero, const CSpell & spell, int power, int duration, int mana, int school) const
 {
 	if(!hero.hasSpellbook() || hero.hasBonusOfType(BonusType::BLOCK_ALL_MAGIC))
 		return 0;
 
-	const int mastery = std::clamp<int>(hero.getSpellSchoolLevel(&spell), 0, 3);
+	const int mastery = school >= 0 ? school : std::clamp<int>(hero.getSpellSchoolLevel(&spell), 0, 3);
 	const int cost = hero.getSpellCost(&spell);
 
 	SpellWorthInput input;
@@ -658,9 +658,8 @@ SkillHero Values::skillHero(const CGHeroInstance & hero) const
 			{
 				const int current = std::clamp<int>(hero.getSpellSchoolLevel(definition), 0, 3);
 				const int target = level == 0 ? 3 : std::min(3, current + 1);
-				const int oldValue = definition->getLevelInfo(current).aiValue;
-				if(oldValue > 0)
-					better = static_cast<long long>(worthNow) * definition->getLevelInfo(target).aiValue / oldValue;
+				// the mastery enters the value itself, not only the AI value of the spell
+				better = plainSpellWorth(hero, *definition, power, power, mana, target);
 			}
 			after = std::max(after, better);
 		}
