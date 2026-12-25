@@ -20,9 +20,11 @@
 #include "lib/GameLibrary.h"
 #include "lib/callback/CCallback.h"
 #include "lib/entities/artifact/CArtifactInstance.h"
+#include "lib/mapObjects/CGDwelling.h"
 #include "lib/mapObjects/CGHeroInstance.h"
 #include "lib/mapObjects/CGTownInstance.h"
 #include "lib/mapping/CMapHeader.h"
+#include "server/processors/HeroPoolProcessor.h"
 
 namespace
 {
@@ -89,6 +91,12 @@ protected:
 		request.dayMovement = 2000;
 		for(const auto & [tile, node] : classicai::Routes(state, request).route(town.visitablePos()))
 			state.cb->moveHero(&hero, hero.convertFromVisitablePos(tile), false, EPathfindingLayer::LAND);
+	}
+
+	void grantEverything()
+	{
+		for(const int resource : {0, 1, 2, 3, 4, 5, 6})
+			grantResources(PLAYER, GameResID(resource), resource == GameResID::GOLD ? 100000 : 100);
 	}
 
 	static ArtifactID worn(const CGHeroInstance & hero, const ArtifactPosition & slot)
@@ -443,6 +451,101 @@ TEST_F(ClassicAdventureTest, builds_the_academy_for_an_army_that_profits_from_it
 	kingdom->visitTown(*hero, *town);
 
 	EXPECT_TRUE(town->hasBuilt(BuildingID::SPECIAL_4));
+}
+
+TEST_F(ClassicAdventureTest, builds_in_a_town_it_can_pay_for)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER).hero({5, 5, 0}, HeroTypeID(0), PLAYER);
+	start(std::move(map));
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(town, nullptr);
+	grantEverything();
+	kingdom->updatePrices();
+	const size_t before = town->getBuildings().size();
+
+	kingdom->buyBuildings();
+
+	EXPECT_EQ(town->getBuildings().size(), before + 1);
+}
+
+TEST_F(ClassicAdventureTest, hires_a_second_hero)
+{
+	auto map = builder();
+	// a hero is only worth his price if there is something for him to get
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER).hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.resource({12, 12, 0}, GameResID(GameResID::GEMS), 100)
+		.resource({14, 12, 0}, GameResID(GameResID::CRYSTAL), 100);
+	start(std::move(map));
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(town, nullptr);
+	town->addBuilding(BuildingID(BuildingID::TAVERN));
+	// the tavern offers two heroes of the pool
+	client->handler().heroPool->onNewWeek(PLAYER);
+	grantEverything();
+	kingdom->updatePrices();
+	gameState()->getStartInfo()->difficulty = 2;
+	ASSERT_FALSE(state.cb->getAvailableHeroes(town).empty());
+
+	kingdom->hireHero();
+
+	EXPECT_EQ(state.myHeroes().size(), 2);
+}
+
+TEST_F(ClassicAdventureTest, sees_a_town_threatened_by_a_strong_enemy)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER)
+		.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.hero({14, 10, 0}, HeroTypeID(9), PlayerColor(1))
+		.heroGarrison({{CreatureID::ARCHER, 500}});
+	start(std::move(map));
+	const auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(town, nullptr);
+
+	kingdom->assessThreats(false);
+
+	EXPECT_EQ(state.threats[town->id], 1);
+	EXPECT_EQ(state.bounty.size(), 1);
+}
+
+TEST_F(ClassicAdventureTest, sells_gold_for_missing_wood)
+{
+	auto map = builder();
+	map.town({10, 10, 0}, FactionID::CASTLE, PLAYER).hero({5, 5, 0}, HeroTypeID(0), PLAYER);
+	start(std::move(map));
+	auto * town = findFirst<CGTownInstance>();
+	ASSERT_NE(town, nullptr);
+	town->addBuilding(BuildingID(BuildingID::MARKETPLACE));
+	const auto & resources = gameState()->getPlayerState(PLAYER)->resources;
+	grantResources(PLAYER, GameResID(GameResID::GOLD), 100000);
+	grantResources(PLAYER, GameResID(GameResID::WOOD), -resources[EGameResID::WOOD]);
+	kingdom->updatePrices();
+	classicai::Resources cost{};
+	cost[0] = 5;
+
+	kingdom->tradeFor(cost, 1);
+
+	EXPECT_GE(resources[EGameResID::WOOD], 5);
+}
+
+TEST_F(ClassicAdventureTest, values_a_dwelling_by_the_creatures_it_offers)
+{
+	auto map = builder();
+	map.hero({5, 5, 0}, HeroTypeID(0), PLAYER)
+		.heroGarrison({{CreatureID::ARCHER, 5}})
+		.dwelling({9, 5, 0}, MapObjectSubID(0), PlayerColor::NEUTRAL);
+	start(std::move(map));
+	auto * hero = heroAt({5, 5, 0});
+	auto * dwelling = findFirst<CGDwelling>();
+	ASSERT_NE(hero, nullptr);
+	ASSERT_NE(dwelling, nullptr);
+	dwelling->creatures.resize(1);
+	dwelling->creatures[0] = {14, {CreatureID(CreatureID(0))}};
+	kingdom->updatePrices();
+	int cost = 500;
+
+	EXPECT_GT(objects->visitWorth(*hero, *dwelling, cost), 0);
 }
 
 }

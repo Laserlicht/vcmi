@@ -26,6 +26,9 @@ public:
 
 	int sendRequest(const CPackForServer & request, PlayerColor player, bool) override;
 
+	/// For setting up what only the server does, such as filling the taverns
+	CGameHandler & handler() { return gameHandler; }
+
 private:
 	GameHandlerTestServer server;
 	CGameHandler gameHandler;
