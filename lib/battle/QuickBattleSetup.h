@@ -12,6 +12,8 @@
 #include "QuickBattle.h"
 
 class CArmedInstance;
+class CSpell;
+class CStackInstance;
 class CGHeroInstance;
 class CGTownInstance;
 
@@ -27,5 +29,8 @@ DLL_LINKAGE Battle fromGame(const CArmedInstance & attacker, const CGHeroInstanc
 DLL_LINKAGE double heroStrength(const CGHeroInstance * hero);
 
 DLL_LINKAGE Army armyFromGame(const CArmedInstance & army);
+
+/// Share of a spell that reaches the stack: 0 if immune, less with magic resistance
+DLL_LINKAGE double spellShare(const CStackInstance & stack, const CSpell & spell);
 
 }

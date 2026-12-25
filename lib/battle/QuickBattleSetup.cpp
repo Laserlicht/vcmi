@@ -177,11 +177,7 @@ void addSpells(Side & own, const CGHeroInstance & hero, const CArmedInstance & o
 		s.work = [definition, stackOf](int side, int slot)
 		{
 			const CStackInstance * stack = stackOf(side, slot);
-			if(!stack || immune(*stack, *definition))
-				return 0.0;
-			if(definition->isNegative() || definition->isDamage())
-				return std::clamp(1.0 - stack->valOfBonuses(BonusType::MAGIC_RESISTANCE) / 100.0, 0.0, 1.0);
-			return 1.0;
+			return stack ? spellShare(*stack, *definition) : 0.0;
 		};
 		s.damageFactor = [definition, stackOf](int slot)
 		{
@@ -258,6 +254,15 @@ Army armyFromGame(const CArmedInstance & army)
 		s.shooter = instance->hasBonusOfType(BonusType::SHOOTER);
 	}
 	return result;
+}
+
+double spellShare(const CStackInstance & stack, const CSpell & spell)
+{
+	if(immune(stack, spell))
+		return 0.0;
+	if(spell.isNegative() || spell.isDamage())
+		return std::clamp(1.0 - stack.valOfBonuses(BonusType::MAGIC_RESISTANCE) / 100.0, 0.0, 1.0);
+	return 1.0;
 }
 
 }
